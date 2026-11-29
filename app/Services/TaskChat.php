@@ -128,6 +128,24 @@ class TaskChat
         return $query->selectRaw("$kind as kind, CAST($id AS CHAR(64)) as event_id, $time as happened_at");
     }
 
+    private function chatReports(string $table, string $column, array $runIds): Builder
+    {
+        $rows = DB::table($table)->select('id')->whereIn('id', $runIds)->whereNotNull($column);
+        if ($rows->getConnection()->getDriverName() !== 'pgsql') {
+            return $rows->addSelect("$column as report");
+        }
+
+        // PostgreSQL json accepts escaped NULs, but reading any key then fails with 22P05.
+        // Show ␀ in the chat projection. Paired backslashes belong to literal text like "\\u0000".
+        $projection = <<<'SQL'
+            CASE WHEN strpos(%1$s::text, '\u0000') > 0
+                THEN regexp_replace(%1$s::text, '(?<!\\)((?:\\\\)*)\\u0000', '\1␀', 'g')::json
+                ELSE %1$s END AS report
+            SQL;
+        // Keep the projection in the subquery so PostgreSQL normalizes each report once.
+        return $rows->selectRaw(sprintf($projection, $column))->offset(0);
+    }
+
     public function page(int $course, Task $assignment, int $student, bool $studentActions = false): array
     {
         $task = (int)$assignment->id;
@@ -165,24 +183,28 @@ class TaskChat
             $teacherFeedback = \App\CourseActivity::where($scope)->where('type', \App\CourseActivity::TYPE_SOLUTION_CHECKED)
                 ->whereIn('solution_id', $ids(self::LEGACY_GRADE))->orderBy('id')->get(['solution_id','payload'])->keyBy('solution_id');
         }
-        $checks = $runs->leftJoin('code_test_reports as t','t.id','=','r.id')
+        $runIds = $ids(self::CHECK);
+        $reports = $this->chatReports('code_test_reports', 'report', $runIds);
+        $archives = $this->chatReports('code_execution_runs', 'legacy_report', $runIds);
+        $checks = $runs->leftJoinSub($reports, 't', 't.id', '=', 'r.id')
+            ->leftJoinSub($archives, 'a', 'a.id', '=', 'r.id')
             // The current grade may change after another check or after a penalty is removed.
             ->leftJoin('solutions as grade', fn ($join) => $join->on('grade.id', '=', 's.solution_id')
                 ->on('r.id', '=', 's.current_run_id')->where('r.state', 'completed')->whereNotNull('r.finished_at')
                 ->where('grade.course_id', $course)->where('grade.task_id', $task)->where('grade.user_id', $student))
-            ->whereIn('r.id',$ids(self::CHECK))
+            ->whereIn('r.id',$runIds)
             ->get(['r.id','r.submission_id','s.legacy_id','s.solution_id','r.finished_at','s.current_run_id','s.preparation_state','r.state','r.progress','r.points','r.comment','r.criteria','r.snapshot->check_type as method',
                 'grade.mark','grade.deadline_penalty_amount','grade.deadline_penalty_paid_at','grade.deadline_penalty_waived_at',
                 'r.snapshot->points as maximum','r.snapshot->ai_review->source_run_id as stronger',
                 'r.snapshot->ai_review->origin as review_origin','r.snapshot->ai_review->finding->focus as review_focus',
                 'r.snapshot->review_solution_id as solution','t.report->passed as passed','t.report->total as total','t.report->groups as test_groups',
-                'r.legacy_report->passed as archive_passed','r.legacy_report->total as archive_total',
-                't.report->tests[0]->verdict as first_verdict','r.legacy_report->tests[0]->verdict as archive_verdict',
-                'r.legacy_report->tests[0]->error->text as archive_diagnostic'])->keyBy('id');
+                'a.report->passed as archive_passed','a.report->total as archive_total',
+                't.report->tests[0]->verdict as first_verdict','a.report->tests[0]->verdict as archive_verdict',
+                'a.report->tests[0]->error->text as archive_diagnostic'])->keyBy('id');
         $originals = DB::table('code_execution_runs')->whereIn('id', $checks->where('review_origin','tutor')->pluck('stronger')->filter())
             ->get(['id','submission_id','points','snapshot->points as maximum'])->keyBy('id');
         // Compilation precedes the first input. Fetch only the compiler diagnostic for those runs.
-        $diagnostics = DB::table('code_test_reports')->whereIn('id', $checks->where('first_verdict','compilation_error')->keys())
+        $diagnostics = DB::query()->fromSub($reports, 'reports')->whereIn('id', $checks->where('first_verdict','compilation_error')->keys())
             ->pluck('report->tests[0]->error as diagnostic','id');
         $notes = $messages->join('users as u','u.id','=','task_chat_messages.author_id')
             ->whereIn('task_chat_messages.id',$ids(self::MESSAGE))->get(['task_chat_messages.*','u.name'])->keyBy('id');
