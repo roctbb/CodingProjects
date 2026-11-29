@@ -10,6 +10,10 @@ use Illuminate\Support\Str;
 require __DIR__.'/../../vendor/autoload.php';
 $app = require __DIR__.'/../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
+set_exception_handler(static function (Throwable $error): never {
+    fwrite(STDERR, $error->getMessage().PHP_EOL);
+    exit(1);
+});
 if (DB::connection()->getDriverName() !== 'pgsql') {
     throw new RuntimeException('This regression check requires PostgreSQL.');
 }
