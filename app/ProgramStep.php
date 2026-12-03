@@ -4,7 +4,6 @@ namespace App;
 
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Arr;
 
 class ProgramStep extends Model
 {
@@ -92,8 +91,8 @@ class ProgramStep extends Model
         $step->sort_index = $order;
         $step->start_date = $lesson->start_date;
 
-        if (Arr::has($data, 'notebook')) {
-            $step->is_notebook = true;
+        $step->is_notebook = filter_var($data['notebook'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if ($step->is_notebook) {
             $step->theory = str_replace(array("\n", "\r"), '', $data['theory']);
         }
 
@@ -109,11 +108,9 @@ class ProgramStep extends Model
         $step->theory = $data['theory'];
         $step->video_url = $data['video_url'];
 
-        if (Arr::has($data, 'notebook')) {
-            $step->is_notebook = true;
+        $step->is_notebook = filter_var($data['notebook'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if ($step->is_notebook) {
             $step->theory = str_replace(array("\n", "\r"), '', $data['theory']);
-        } else {
-            $step->is_notebook = false;
         }
 
         $step->save();

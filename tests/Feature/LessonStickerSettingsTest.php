@@ -28,7 +28,7 @@ class LessonStickerSettingsTest extends TestCase
                 created_at TEXT, updated_at TEXT);
             CREATE TABLE lesson_info (id INTEGER PRIMARY KEY, course_id INTEGER, lesson_id INTEGER, start_date TEXT);
             CREATE TABLE program_steps (id INTEGER PRIMARY KEY, program_id INTEGER, lesson_id INTEGER, name TEXT,
-                sort_index INTEGER DEFAULT 0, theory TEXT, notes TEXT, start_date TEXT, created_at TEXT, updated_at TEXT);
+                sort_index INTEGER DEFAULT 0, theory TEXT, notes TEXT, start_date TEXT, is_notebook INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
             CREATE TABLE tasks (id INTEGER PRIMARY KEY, step_id INTEGER, sort_index INTEGER DEFAULT 0);
             CREATE TABLE lesson_student_stats (id INTEGER PRIMARY KEY, course_id INTEGER, lesson_id INTEGER, student_id INTEGER, percent INTEGER);
             INSERT INTO users VALUES (1, 'Admin', 'admin', '2026-01-01'), (2, 'Student', 'student', '2026-01-01');
