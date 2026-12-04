@@ -14,7 +14,7 @@ use Illuminate\Support\Str;
 
 class Reports
 {
-    public const VERDICTS = ['passed', 'wrong_answer', 'runtime_error', 'time_limit_exceeded', 'output_limit_exceeded', 'compilation_error', 'error'];
+    public const VERDICTS = ['passed', 'wrong_answer', 'runtime_error', 'time_limit_exceeded', 'output_limit_exceeded', 'compilation_error', 'error', 'skipped'];
     public const PURCHASABLE = ['wrong_answer', 'runtime_error', 'time_limit_exceeded', 'output_limit_exceeded'];
 
     public function __construct(private Artifacts $artifacts, private Access $access) {}
