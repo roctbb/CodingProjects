@@ -53,6 +53,19 @@ class GeekExamWifiAlertTest extends DeadlineFeatureCase
         $this->assertDatabaseCount('geekexam_wifi_alerts', 0);
     }
 
+    public function test_screen_interruption_uses_separate_message_and_deduplicates(): void
+    {
+        $this->mock(TelegramBot::class)->shouldReceive('deliver')->once()->withArgs(function ($chat, $message) {
+            return $chat === '2222' && str_contains($message, 'Прерван контроль экрана')
+                && str_contains($message, 'Демонстрация экрана остановлена')
+                && !str_contains($message, 'Guard зафиксировал отключение устройства');
+        })->andReturn(['ok' => true]);
+        $event = ['kind' => 'screen_interrupted', 'reason' => 'capture_stopped'];
+        $this->notify($event)->assertOk()->assertJsonPath('status', 'sent');
+        $this->notify($event)->assertOk()->assertJsonPath('status', 'sent');
+        $this->notify(['kind' => 'arbitrary'])->assertUnprocessable();
+    }
+
     public function test_missing_private_chat_or_student_role_does_not_send(): void
     {
         DB::table('users')->where('id', 1)->update(['telegram_chat_id' => '101']);

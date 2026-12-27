@@ -2490,13 +2490,18 @@ Storage
 
 Тип: external. Роли сценария: Гость, Новый пользователь, Ученик, Преподаватель, Администратор.
 
-Arena
+Открыть игру и обсудить собственную программу с помощником в разрешённом режиме.
 
 Проверка: Внешний сервис: его внутренние экраны не входят в аудит CodingProjects.
 
+Маршруты:
+
+- `POST /api/arena/tutor` — api
+
 Исходники:
 
-- Внешняя граница системы.
+- [app/Http/Controllers/ArenaTutorController.php](../../app/Http/Controllers/ArenaTutorController.php)
+- [app/Services/Tutor/ArenaTutor.php](../../app/Services/Tutor/ArenaTutor.php)
 
 <a id="telegram"></a>
 

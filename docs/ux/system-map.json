@@ -2986,8 +2986,8 @@
         "teacher",
         "admin"
       ],
-      "sources": [],
-      "goal": "Arena",
+      "sources": ["app/Http/Controllers/ArenaTutorController.php", "app/Services/Tutor/ArenaTutor.php"],
+      "goal": "Открыть игру и обсудить собственную программу с помощником в разрешённом режиме.",
       "review": {
         "stage": "boundary",
         "note": "Внешний сервис: его внутренние экраны не входят в аудит CodingProjects."
@@ -6521,6 +6521,10 @@
     },
     "CodeCheckingController@extraAttempt": {
       "node": "step",
+      "kind": "api"
+    },
+    "ArenaTutorController": {
+      "node": "arena",
       "kind": "api"
     },
     "StudentTutorController": {

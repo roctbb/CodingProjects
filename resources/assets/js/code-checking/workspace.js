@@ -649,8 +649,9 @@ export async function workspace(root) {
                 const reason=passed ? 'Данные пройденного теста закрыты.' : 'Данные этого теста недоступны.';
                 control=node('span',{class:'text-muted',title:reason},node('i',{class:'fas fa-lock','aria-hidden':'true'}),node('span',{class:'visually-hidden'},reason));
             }
-            const verdict = node('span',{class:`gc-test-verdict ${passed ? 'is-passed' : 'is-failed'}`},
-                node('i',{class:`fas ${passed ? 'fa-check-circle' : 'fa-circle-xmark'}`,'aria-hidden':'true'}),' ',verdicts[test.verdict] || test.verdict);
+            const skipped = test.verdict === 'skipped';
+            const verdict = node('span',{class:`gc-test-verdict ${skipped ? 'is-skipped' : passed ? 'is-passed' : 'is-failed'}`},
+                node('i',{class:`fas ${skipped ? 'fa-circle-minus' : passed ? 'fa-check-circle' : 'fa-circle-xmark'}`,'aria-hidden':'true'}),' ',verdicts[test.verdict] || test.verdict);
             const visibility=(test.is_public?'Публичный':'Скрытый')+(!teacher&&test.unlocked&&!test.is_public?' · Открыт вам':'');
             const groupName = groupNames.get(test.group);
             rows.append(node('tr',{},node('th',{scope:'row'},`№ ${test.number}`,groupName ? node('small',{class:'d-block fw-normal text-muted text-break'},groupName) : null),node('td',{},verdict,node('small',{class:'gc-test-access-mobile text-muted'},visibility)),
@@ -1200,6 +1201,7 @@ export async function workspace(root) {
                         const value=await request(`/insider/code-submissions/${id}/runs/${run.id}?test_data=metadata`);
                         result.replaceChildren();
                         if(value.review_comment)result.append(node('p',{class:'gc-help-text'},'Комментарий к перепроверке: '+value.review_comment));
+                        if(value.execution_error?.message)result.append(node('p',{class:'gc-execution-error'},value.execution_error.message));
                         if(value.comment)result.append(feedbackPanel(value.comment,{title:'Комментарий проверки'}));
                         for(const file of value.files || [])result.append(node('p',{},download(file.download_url,file.name)));
                         if(value.report)renderReport(value.report,result,id);

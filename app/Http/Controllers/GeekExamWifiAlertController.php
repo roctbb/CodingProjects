@@ -25,6 +25,8 @@ class GeekExamWifiAlertController extends Controller
             'event_id' => 'required|uuid', 'teacher_id' => 'required|integer|min:1',
             'student_name' => 'required|string|max:255', 'test_title' => 'required|string|max:255',
             'room_name' => 'required|string|max:120', 'disconnected_at' => ['required', 'date', 'regex:/Z$/'],
+            'kind' => 'sometimes|in:screen_interrupted',
+            'reason' => 'sometimes|in:capture_stopped,local_network_unconfirmed,no_frames',
         ])->validate();
 
         $id = $data['event_id'];
@@ -52,6 +54,15 @@ class GeekExamWifiAlertController extends Controller
             $when = Carbon::parse($data['disconnected_at'])->setTimezone('Europe/Moscow')->format('d.m.Y H:i:s');
             $text = "GeekExam · Отключение от Wi-Fi\n".$label($data['student_name']).' · '.$label($data['test_title'])
                 ."\nКабинет ".$label($data['room_name'])."\nGuard зафиксировал отключение устройства ".$when.' МСК.';
+            if (($data['kind'] ?? '') === 'screen_interrupted') {
+                $reason = match ($data['reason'] ?? 'no_frames') {
+                    'capture_stopped' => 'Демонстрация экрана остановлена',
+                    'local_network_unconfirmed' => 'Не подтверждён доступ к локальной сети',
+                    default => 'Запись экрана не поступает более 20 секунд',
+                };
+                $text = "GeekExam · Прерван контроль экрана\n".$label($data['student_name']).' · '.$label($data['test_title'])
+                    ."\n".$reason."\n".$when.' МСК. Откройте результаты теста для проверки.';
+            }
             $result = $bot->deliver((string) $chat, $text);
             if ($result['ok']) {
                 $status = 'sent';

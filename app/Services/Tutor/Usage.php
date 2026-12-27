@@ -3,10 +3,33 @@
 namespace App\Services\Tutor;
 
 use App\Services\Ai\AiSettings;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
 final class Usage
 {
+    private function charged(Builder $rows): int
+    {
+        // Keep the reservation until the provider confirms the actual cost.
+        $charge = 'COALESCE(SUM(CASE WHEN state = \'complete\' OR known_tokens > reserved_tokens THEN known_tokens ELSE reserved_tokens END), 0) AS charged';
+        return (int)(clone $rows)->selectRaw($charge)->first()->charged;
+    }
+
+    public function status(int $user): array
+    {
+        $limits = app(AiSettings::class)->all()['tutor_limits'];
+        $today = DB::table('student_tutor_usage')->where('user_id', $user)->where('usage_day', now()->toDateString());
+        $total = (int)$limits['daily_tokens'];
+        $left = max(0, $total - $this->charged($today));
+        $reason = match (true) {
+            (clone $today)->where('state','pending')->exists() => 'Дождись ответа на предыдущий вопрос.',
+            (clone $today)->where('state','unknown')->where('reserved_tokens', 0)->exists() => 'GeekClass уточняет расход предыдущего запроса.',
+            !$left => 'Исчерпан дневной лимит токенов.',
+            default => null,
+        };
+        return ['daily_tokens_left'=>$left, 'daily_tokens'=>$total, 'reason'=>$reason];
+    }
+
     public function begin(int $user, string $requestId): int
     {
         return DB::transaction(function () use ($user, $requestId) {
@@ -18,9 +41,8 @@ final class Usage
             $limits = app(AiSettings::class)->all()['tutor_limits'];
             $today = (clone $rows)->where('usage_day', $day);
             abort_if((clone $today)->where('state','pending')->exists(), 409, 'Дождитесь ответа на предыдущий вопрос.');
-            abort_if((clone $today)->where('state','unknown')->exists(), 429, 'Расход по предыдущему запросу уточняется.');
-            abort_if($today->count() >= $limits['daily_questions'], 429, 'Дневной лимит вопросов исчерпан.');
-            abort_if($today->sum('known_tokens') >= $limits['daily_tokens'], 429, 'Дневной лимит токенов исчерпан.');
+            abort_if((clone $today)->where('state','unknown')->where('reserved_tokens', 0)->exists(), 429, 'Расход по предыдущему запросу уточняется.');
+            abort_if($this->charged($today) >= $limits['daily_tokens'], 429, 'Дневной лимит токенов исчерпан.');
             return $rows->insertGetId(['user_id'=>$user, 'request_id'=>$requestId, 'usage_day'=>$day,
                 'state'=>'pending', 'created_at'=>now(), 'updated_at'=>now()]);
         });
@@ -38,7 +60,6 @@ final class Usage
             $others = DB::table('student_tutor_usage')->where('id','<>',$id);
             $daily = (clone $others)->where('usage_day',$row->usage_day);
             $monthly = $others->where('usage_day','>=',$month)->where('usage_day','<',\Carbon\Carbon::parse($month)->addMonth()->toDateString());
-            $charge = 'COALESCE(SUM(CASE WHEN state = \'complete\' OR known_tokens > reserved_tokens THEN known_tokens ELSE reserved_tokens END), 0) AS charged';
             $reasons = [
                 'daily_tokens' => 'Оставшегося личного лимита токенов на сегодня недостаточно для этого вопроса.',
                 'platform_daily_tokens' => 'Оставшегося дневного бюджета помощника на все курсы недостаточно для этого вопроса.',
@@ -46,7 +67,7 @@ final class Usage
             ];
             foreach ([[(clone $daily)->where('user_id',$row->user_id), 'daily_tokens'],
                 [$daily, 'platform_daily_tokens'], [$monthly, 'platform_monthly_tokens']] as [$scope, $setting]) {
-                abort_if($required + (int)$scope->selectRaw($charge)->first()->charged > $limits[$setting],
+                abort_if($required + $this->charged($scope) > $limits[$setting],
                     429, $reasons[$setting]);
             }
             DB::table('student_tutor_usage')->where('id',$id)->update(['reserved_tokens'=>$required]);

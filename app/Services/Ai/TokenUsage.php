@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Schema;
 class TokenUsage
 {
     public const PURPOSES = AiSettings::COMMANDS + [
+        'arena_tutor' => 'Нейрослав · Арена',
         'student_tutor' => 'Школьный помощник',
         'code_check' => 'ИИ-проверка решений',
         'code_recheck' => 'ИИ-перепроверка решений',

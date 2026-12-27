@@ -39,7 +39,7 @@ export function openDialog(title, content, controls = []) {
 }
 export const modes = {files:'Загрузить файлы', code:'Вставить код', text:'Ответ текстом', project:'Несколько файлов кода', repository:'GitHub-репозиторий'};
 export const phases = {queued:'В очереди', preparing:'Подготовка', compiling:'Компиляция', testing:'Проверка тестов', grading:'Оценка решения', publishing:'Сохранение результата', completed:'Проверка завершена', error:'Не удалось проверить', awaiting_review:'Ожидает преподавателя', imported_pending:'Историческая проверка'};
-export const verdicts = {passed:'Пройден', wrong_answer:'Неверный ответ', runtime_error:'Ошибка выполнения', compilation_error:'Ошибка компиляции', time_limit_exceeded:'Превышено время', output_limit_exceeded:'Превышен вывод', error:'Ошибка проверки'};
+export const verdicts = {passed:'Пройден', wrong_answer:'Неверный ответ', skipped:'Не проверялось', runtime_error:'Ошибка выполнения', compilation_error:'Ошибка компиляции', time_limit_exceeded:'Превышено время', output_limit_exceeded:'Превышен вывод', error:'Ошибка проверки'};
 export function download(url, label) {
     try { const target = new URL(url, location.origin); if (!['http:','https:'].includes(target.protocol)) return node('span',{},label);
         return node('a', {href:target.href, target:'_blank', rel:'noopener'}, label);

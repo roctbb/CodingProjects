@@ -35,3 +35,6 @@ Route::prefix('executor')->withoutMiddleware('throttle:60,1')->middleware('throt
     Route::put('/test-artifacts/{artifact}', 'CodeCheckerAPI@uploadArtifact');
     Route::get('/artifacts/{artifact}', 'CodeCheckerAPI@artifact')->name('checker.artifact');
 });
+
+Route::post('/arena/tutor', 'ArenaTutorController')
+    ->withoutMiddleware('throttle:60,1')->middleware('throttle:600,1');

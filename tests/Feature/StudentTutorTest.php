@@ -642,7 +642,7 @@ class StudentTutorTest extends DeadlineFeatureCase
         }
         $this->assertDatabaseCount('student_tutor_usage',0);
         $this->assertTrue($chat->waitingStudents(1,[11])->isEmpty());
-        config(['tutor.daily_questions'=>0]);
+        config(['tutor.daily_tokens'=>0]);
         $this->assertSame('teacher',$this->chatTurn('Почему не получается?')['handoff']);
         $this->assertTrue($chat->waitingStudents(1,[11])->get(11)->has(1));
         $this->actingAs(User::findOrFail(2))->postJson('/insider/courses/1/tasks/11/chat/1', [

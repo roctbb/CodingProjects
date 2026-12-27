@@ -14,7 +14,6 @@ class AiSettings
         'platform_monthly_tokens' => 'Токены на всю платформу за месяц',
         'platform_daily_tokens' => 'Токены на всю платформу за день',
         'daily_tokens' => 'Токены на ученика за день',
-        'daily_questions' => 'Вопросы от ученика за день',
         'daily_coins' => 'Монеты на ученика за день',
         'platform_daily_coins' => 'Монеты на всю платформу за день',
         'daily_rechecks' => 'Перепроверки на ученика за день',
@@ -38,6 +37,7 @@ class AiSettings
         $defaults = config('ai');
         $defaults['tutor_limits'] = array_intersect_key(config('tutor'), self::TUTOR_LIMITS);
         $settings = array_replace_recursive($defaults, $stored ?? []);
+        $settings['tutor_limits'] = array_intersect_key($settings['tutor_limits'], self::TUTOR_LIMITS);
         $settings['legacy_gateway_disabled'] = ($settings['provider'] ?? '') === 'gateway';
         if ($settings['legacy_gateway_disabled']) $settings['provider'] = 'openai';
         unset($settings['providers']['gateway']);

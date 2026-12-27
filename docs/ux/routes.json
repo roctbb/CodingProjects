@@ -22,6 +22,18 @@
     "kind": "redirect"
   },
   {
+    "method": "POST",
+    "uri": "api/arena/tutor",
+    "name": null,
+    "action": "ArenaTutorController",
+    "middleware": [
+      "api",
+      "throttle:600,1"
+    ],
+    "node": "arena",
+    "kind": "api"
+  },
+  {
     "method": "GET|HEAD",
     "uri": "api/executor/artifacts/{artifact}",
     "name": "checker.artifact",

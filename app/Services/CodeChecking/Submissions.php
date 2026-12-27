@@ -243,9 +243,12 @@ class Submissions
     {
         if ($run->state !== 'error') return null;
         $allowed = $this->retryAllowed($submission, $run);
+        $compilationError = $run->legacy_report['compilation_error'] ?? null;
         // Upstream comments can contain tracebacks, private tests, URLs or credentials.
-        return ['code' => 'execution_error',
-            'message' => 'Не удалось завершить проверку из-за технической ошибки. Оценка за этот запуск не выставлена.',
+        return ['code' => $compilationError === null ? 'execution_error' : 'compilation_error',
+            'message' => $compilationError === null
+                ? 'Не удалось завершить проверку из-за технической ошибки. Оценка за этот запуск не выставлена.'
+                : "Ошибка компиляции. Тесты не запускались.\n".$compilationError,
             'can_retry' => $allowed,
             'retry_unavailable_reason' => $this->sourceVersionUnknown($submission) ? 'Версия кода исторической сдачи не подтверждена. Обратитесь к преподавателю.' : null,
             'retry_url' => $allowed ? url('/insider/code-submissions/'.$submission->id.'/retry') : null];

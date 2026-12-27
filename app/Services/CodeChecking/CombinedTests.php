@@ -27,7 +27,7 @@ class CombinedTests
             $tests = $report['tests'] ?? null;
             abort_unless(is_array($tests) && array_is_list($tests), 422);
             $compilationError = ($tests[0]['verdict'] ?? null) === 'compilation_error';
-            abort_unless(count($tests) === ($compilationError ? 1 : count($configuration['tests'])), 422);
+            abort_unless(count($tests) === count($configuration['tests']) || ($compilationError && count($tests) === 1), 422);
 
             $groups = [];
             foreach ($configuration['groups'] as $group) {
@@ -39,11 +39,13 @@ class CombinedTests
                 $groups[$group]['total']++;
                 if ($test !== null) {
                     abort_unless(is_array($test) && ($test['is_public'] ?? null) === $configured['is_public']
-                        && (($test['verdict'] ?? null) === 'compilation_error') === $compilationError, 422);
+                        && ($compilationError
+                            ? ($test['verdict'] ?? null) === ($index === 0 ? 'compilation_error' : 'skipped')
+                            : ($test['verdict'] ?? null) !== 'compilation_error'), 422);
                 }
                 if (!$compilationError) {
                     abort_unless(is_array($test), 422);
-                    $groups[$group]['executed']++;
+                    $groups[$group]['executed'] += (int) (($test['verdict'] ?? null) !== 'skipped');
                     $groups[$group]['passed'] += (int) (($test['verdict'] ?? null) === 'passed');
                     $report['tests'][$index]['group'] = $group;
                 }
@@ -62,7 +64,7 @@ class CombinedTests
         if (!$compilationError) {
             foreach ($report['tests'] as $test) {
                 $row = array_intersect_key($test, array_flip(['number', 'verdict', 'group']));
-                if ($test['is_public'] && $test['verdict'] !== 'passed' && $examples++ < 10) {
+                if ($test['is_public'] && !in_array($test['verdict'], ['passed', 'skipped'], true) && $examples++ < 10) {
                     foreach (['input', 'expected', 'actual', 'error'] as $field) {
                         $excerpt = $this->inlineExcerpt($test[$field]);
                         if ($excerpt !== null) $row[$field] = $excerpt;

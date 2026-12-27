@@ -93,7 +93,8 @@
                 </div>
             </div>
         </x-gc-form-section>
-        <x-gc-form-section title="Ростислоп Нейрославович">
+        <x-gc-form-section title="Нейрослав">
+            <p class="gc-help-text">Уроки и Арена используют общий бюджет токенов. Число вопросов в день не ограничено.</p>
             <div class="row g-3" id="tutor-limits">
                 <div class="col-12 col-md-6">
                     <x-gc-field name="settings[tutor_limits][platform_monthly_tokens]" id="tutor-platform_monthly_tokens" :label="$tutorLimits['platform_monthly_tokens']" hint="Включает вопросы учеников, ответы помощника и проверку ответов. Лимит обновляется в начале календарного месяца.">

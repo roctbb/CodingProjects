@@ -275,7 +275,7 @@ class TaskChat
                 }
             } elseif ($kind === self::MESSAGE && $note = $notes->get($id)) {
                 $item += ['type'=>$note->answer_to ? 'tutor' : 'message','author'=>(int)$note->author_id,
-                    'name'=>$note->answer_to ? 'Ростислоп Нейрославович' : $note->name,'text'=>$note->body,
+                    'name'=>$note->answer_to ? 'Нейрослав' : $note->name,'text'=>$note->body,
                     'tutor'=>$note->answer_to && $note->tutor_details ? json_decode($note->tutor_details, true) : null,
                     'attempt'=>$note->submission_id ?? ($note->solution_id ? 'solution-'.$note->solution_id : null)];
             } else continue;

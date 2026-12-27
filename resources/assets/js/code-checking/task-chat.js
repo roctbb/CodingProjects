@@ -13,7 +13,7 @@ const day = new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'nu
 const pointsPlural = new Intl.PluralRules('ru-RU');
 const dateOf = item => new Date(item.at);
 const tutorPortrait = '/images/rostislop.webp';
-const tutorName = 'Ростислоп Нейрославович';
+const tutorName = 'Нейрослав';
 const askTeacherLabel = 'Спросить преподавателя';
 const teacherMention = '@преподаватель ';
 const historyTimeout = 12_000;
@@ -475,7 +475,7 @@ export function taskChat(root, actions) {
             parts.push(item);
         }
         if (awaitingTutor) parts.push(node('small', {class:'gc-chat-typing'},
-            node('img', {src:tutorPortrait, width:20, height:20, alt:''}), 'Ростислоп набирает сообщение…'));
+            node('img', {src:tutorPortrait, width:20, height:20, alt:''}), tutorName + ' набирает сообщение…'));
         if(!sorted.length && !withTutor)parts.push(node('p',{class:'gc-chat-empty'},teacher?'Сообщений пока нет.':'Здесь можно задать вопрос преподавателю.'));
         const focus=log.contains(document.activeElement)?document.activeElement:null;
         const focusId=focus?.closest('[data-event]')?.dataset.event;

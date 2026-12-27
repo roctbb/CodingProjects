@@ -68,6 +68,14 @@ class Results
                 && ($data['suite_diagnostics']['suite_id']??null)===($run->snapshot['test_config']['suite_id']??null)
                 && ($data['suite_diagnostics']['suite_version']??null)===($run->snapshot['test_config']['suite_version']??null),422,'Invalid suite diagnostics.');
         }
+        if (array_key_exists('compilation_error', $data)) {
+            $diagnostic = $data['compilation_error'];
+            abort_unless($type === 'tests' && ($run->snapshot['test_mode'] ?? null) === 'suite'
+                && $data['state'] === 'execution error' && $data['points'] === 0
+                && !isset($data['report']) && !isset($data['suite_diagnostics'])
+                && is_string($diagnostic) && trim($diagnostic) !== '' && mb_strlen($diagnostic) <= 4000
+                && !str_contains($diagnostic, "\0"), 422, 'Invalid compilation diagnostic.');
+        }
         DB::transaction(function () use ($run, $data, $hash, $combined) {
             $run = CodeExecutionRun::lockForUpdate()->findOrFail($run->id);
             if ($run->result_hash) {
@@ -87,14 +95,17 @@ class Results
                 $this->reports->accept($report);
             }
             if (isset($data['criteria'])) $run->criteria = $data['criteria'];
+            $legacyReport = $run->legacy_report;
+            if (isset($data['suite_diagnostics'])) $legacyReport = ['suite_diagnostics' => $data['suite_diagnostics']];
+            if (isset($data['compilation_error'])) $legacyReport = ['compilation_error' => $data['compilation_error']];
             $run->update(['result_hash' => $hash, 'points' => $data['points'], 'comment' => $data['comment'],
-                'legacy_report'=>isset($data['suite_diagnostics'])?['suite_diagnostics'=>$data['suite_diagnostics']]:$run->legacy_report,
+                'legacy_report' => $legacyReport,
                 'state' => $data['state'] === 'execution error' ? 'error' : 'completed', 'finished_at' => now(),
                 'progress' => ['phase' => $data['state'] === 'execution error' ? 'error' : 'completed', 'completed' => $data['report']['total'] ?? 0,
                     'total' => $data['report']['total'] ?? 0]]);
             if ($data['state'] === 'execution error') {
                 app(\App\Services\ClassroomBonus::class)->reconcile($submission->course_id, $submission->task_id, $submission->user_id);
-                app(ExecutionAlerts::class)->technicalError($run);
+                if (!isset($data['compilation_error'])) app(ExecutionAlerts::class)->technicalError($run);
             }
             // Historical runs remain inspectable; only the current run can update the grade.
             if ($submission->current_run_id === $run->id && $data['state'] !== 'execution error') {

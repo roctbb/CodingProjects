@@ -38,7 +38,7 @@ class CoinTransaction extends Authenticatable
             return 'Операция с монетами';
         }
         if (preg_match('/^Tutor question #[0-9]+$/D', $comment)) {
-            return 'За хороший вопрос Ростислопу';
+            return 'За хороший вопрос Нейрославу';
         }
 
         if (preg_match('/^Task #(\d+)$/', $comment, $matches)) {

@@ -882,6 +882,22 @@ class CodeCheckingTest extends TestCase
                 'actual' => $this->field('SECRET ACTUAL'), 'error' => null, 'comparison' => [], 'limits' => []]]];
     }
 
+    public function test_skipped_test_is_saved_without_output_or_purchase_option(): void
+    {
+        $payload = $this->report();
+        $payload['tests'][0]['verdict'] = 'skipped';
+        $payload['tests'][0]['actual'] = null;
+        $record = app(Reports::class)->accept($payload);
+        $student = app(Reports::class)->view($record, User::findOrFail(2));
+        $this->assertSame('skipped', $student['tests'][0]['verdict']);
+        $this->assertFalse($student['tests'][0]['can_purchase']);
+        $this->assertArrayNotHasKey('input', $student['tests'][0]);
+        $teacher = app(Reports::class)->view($record, User::findOrFail(1));
+        $this->assertNull($teacher['tests'][0]['actual']);
+        $this->assertSame(1, $teacher['total']);
+        $this->assertSame(0, $teacher['passed']);
+    }
+
     private function service(string $method, string $uri, array $data = [])
     {
         $body = $method === 'GET' ? '' : json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
@@ -949,13 +965,15 @@ class CodeCheckingTest extends TestCase
             'input'=>$this->field('PUBLIC INPUT'), 'expected'=>$this->field('PUBLIC EXPECTED'),
             'actual'=>$this->field('PUBLIC ACTUAL'),
         ]);
+        $report['tests'][0]['verdict'] = 'skipped';
+        $report['tests'][0]['actual'] = null;
         $mislabelled = $report;
         $mislabelled['tests'][0]['is_public'] = true;
         $this->service('POST', $api.'/test-report', $mislabelled)->assertUnprocessable();
         $this->service('POST', $api.'/test-report', $report)->assertOk()
             ->assertJsonPath('test_evidence.groups.0.name', 'Разбор полей')
-            ->assertJsonPath('test_evidence.groups.0.executed', 2)
-            ->assertJsonPath('test_evidence.tests.0.verdict', 'wrong_answer')
+            ->assertJsonPath('test_evidence.groups.0.executed', 1)
+            ->assertJsonPath('test_evidence.tests.0.verdict', 'skipped')
             ->assertJsonPath('test_evidence.tests.1.actual.text', 'PUBLIC ACTUAL')
             ->assertDontSee('SECRET');
         $this->service('POST', $api.'/test-report', $report)->assertOk();
@@ -1432,6 +1450,35 @@ class CodeCheckingTest extends TestCase
         $this->assertNull(CodeExecutionRun::find($id)->finished_at);
         $this->mock(Grading::class)->shouldReceive('apply')->once();
         $this->service('POST', '/api/executor/executions/'.$id.'/result', $result)->assertOk();
+    }
+
+    public function test_suite_compilation_error_shows_file_and_line_in_current_and_saved_runs(): void
+    {
+        $created = $this->createSubmission();
+        $run = CodeExecutionRun::findOrFail($created['execution_id']);
+        $callback = '/api/executor/executions/'.$run->id.'/result';
+        $diagnostic = 'IndentationError: unexpected indent (main.py, line 13)';
+        $result = ['execution_id' => $run->id, 'state' => 'execution error', 'points' => 0,
+            'comment' => 'PRIVATE LOG', 'compilation_error' => $diagnostic];
+        $this->mock(Grading::class)->shouldNotReceive('apply');
+        $this->mock(\App\Services\CodeChecking\ExecutionAlerts::class)->shouldNotReceive('technicalError');
+        $this->service('POST', $callback, $result)->assertUnprocessable();
+        $run->update(['snapshot' => array_replace($run->snapshot, ['test_mode' => 'suite'])]);
+        $this->service('POST', $callback, array_replace($result, ['state' => 'partially done']))->assertUnprocessable();
+        $this->service('POST', $callback, $result)->assertOk();
+        $this->service('POST', $callback, $result)->assertOk();
+
+        $base = '/insider/code-submissions/'.$created['id'];
+        $message = "Ошибка компиляции. Тесты не запускались.\n".$diagnostic;
+        foreach ([$base, $base.'/runs/'.$run->id] as $url) {
+            foreach ([2, 1] as $viewer) {
+                $this->login($viewer)->getJson($url.'?test_data=metadata')->assertOk()
+                    ->assertJsonPath('execution_error.code', 'compilation_error')
+                    ->assertJsonPath('execution_error.message', $message)
+                    ->assertJsonPath('report', null)->assertDontSee('PRIVATE LOG');
+            }
+            $this->login(3)->getJson($url.'?test_data=metadata')->assertForbidden();
+        }
     }
 
     public function test_author_retries_a_technical_failure_for_free_with_immutable_source_and_configuration(): void
