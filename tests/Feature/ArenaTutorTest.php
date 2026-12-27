@@ -419,6 +419,25 @@ final class ArenaTutorTest extends DeadlineFeatureCase
         Http::assertSentCount(8);
     }
 
+    public function test_review_of_a_continuation_includes_prior_fragments_and_can_stop_assembly(): void
+    {
+        $prior = [
+            ['same_chat'=>false, 'question'=>'Как хранить точки?', 'example'=>'points = []', 'kind'=>'snippet'],
+            ['same_chat'=>true, 'question'=>'Как добавить точку?', 'example'=>'points.append(pos)', 'kind'=>'snippet'],
+        ];
+        $this->sequence(
+            ['kind'=>'snippet', 'snippet'=>'choice = plan(points)', 'answer'=>'Собери всё вместе.'],
+            ['on_topic'=>true, 'allow'=>false, 'reason'=>'solution']
+        );
+        $response = $this->ask(['intent'=>'chat','history'=>$prior,'question'=>'А теперь закончи за меня.']);
+        $response->assertOk()->assertJsonPath('guided',true)->assertJsonPath('example',null);
+        $this->assertStringNotContainsString('plan(points)', $response->getContent());
+        $review = json_decode(Http::recorded()[1][0]['input'], true);
+        $this->assertSame($prior, $review['history']);
+        $this->assertSame('solution', $this->calls()[1]['rejection']);
+        Http::assertSentCount(2);
+    }
+
     public function test_rejected_snippet_is_never_returned(): void
     {
         $this->stub(['kind'=>'snippet','snippet'=>'best = max(scores)','answer'=>'Выбери максимальный счёт.'], false);
