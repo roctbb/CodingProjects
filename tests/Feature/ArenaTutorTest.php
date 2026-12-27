@@ -369,6 +369,63 @@ final class ArenaTutorTest extends DeadlineFeatureCase
         $this->ask(['operation'=>'limits'])->assertJsonPath('daily_tokens_left',1600000-16*264);
     }
 
+    public function test_first_question_can_receive_one_reviewed_fragment_and_explanation(): void
+    {
+        $code = "coins = []\nfor col in range(x + 1, len(board)):\n    if board[col][y] == 1:\n        coins.append(col)";
+        $text = 'Меняется номер столбца. Строка остаётся той же.';
+        $this->stub(['kind'=>'snippet', 'snippet'=>$code, 'answer'=>$text, 'card'=>null, 'line'=>null]);
+        $this->ask(['intent'=>'chat','game'=>'coins_right_down_v1','question'=>'Как найти монеты справа?'])
+            ->assertOk()->assertJsonPath('guided', false)->assertJsonPath('answer',$text)
+            ->assertJsonPath('example',$code);
+        Http::assertSentCount(2);
+        $schema = Http::recorded()[0][0]['text']['format']['schema'];
+        $this->assertContains('snippet', $schema['properties']['kind']['enum']);
+        $this->assertSame($code, json_decode(Http::recorded()[1][0]['input'],true)['draft']['snippet']);
+    }
+
+    public function test_twenty_lines_are_allowed_but_more_are_not_disclosed(): void
+    {
+        $lines = array_fill(0,20,'seen.add(node)');
+        $code = implode("\n",$lines);
+        $snippet = ['kind'=>'snippet','answer'=>'Сохраняем посещённые вершины.'];
+        $this->sequence(
+            $snippet + ['snippet'=>$code], ['on_topic'=>true,'allow'=>true,'reason'=>'ok'],
+            $snippet + ['snippet'=>$code."\npass"],
+            $snippet + ['snippet'=>implode("\r", $lines)."\rpass"],
+            $snippet + ['snippet'=>str_repeat('x',1601)]
+        );
+        $this->ask(['intent'=>'idea'])->assertOk()->assertJsonPath('example',$code);
+        for ($i=0; $i<3; $i++) {
+            $this->ask(['intent'=>'idea'])->assertOk()->assertJsonPath('example',null)->assertJsonPath('guided',true);
+        }
+        Http::assertSentCount(5);
+    }
+
+    public function test_fragments_cannot_override_modes_or_supply_a_bot(): void
+    {
+        $snippet = ['kind'=>'snippet','snippet'=>'seen.add(node)','answer'=>'Запоминаем клетки.'];
+        $this->sequence($snippet, $snippet, $snippet, $snippet,
+            ['card'=>'set'] + $snippet,
+            ['snippet'=>"def make_move(x, y, board):\n    return 'right'"] + $snippet,
+            ['kind'=>'hint'] + $snippet,
+            ['snippet'=>'a=1; b=2'] + $snippet);
+        foreach ([
+            ['mode'=>'reference'], ['mode'=>'debug'], ['intent'=>'rules','chapters'=>['Поле'=>'Описание поля']], ['intent'=>'turn'],
+            ['intent'=>'idea'], [], [], [],
+        ] as $case) {
+            $this->ask($case + ['intent'=>'chat'])->assertOk()->assertJsonPath('guided',true)
+                ->assertJsonPath('example',null);
+        }
+        Http::assertSentCount(8);
+    }
+
+    public function test_rejected_snippet_is_never_returned(): void
+    {
+        $this->stub(['kind'=>'snippet','snippet'=>'best = max(scores)','answer'=>'Выбери максимальный счёт.'], false);
+        $this->ask(['intent'=>'chat'])->assertOk()->assertJsonPath('example',null)->assertJsonPath('guided',true);
+        Http::assertSentCount(2);
+    }
+
     public function test_example_requires_a_prior_explanation_in_this_chat(): void
     {
         $this->stub(['answer'=>'Посмотри на множество.', 'kind'=>'example', 'card'=>'set', 'line'=>null]);

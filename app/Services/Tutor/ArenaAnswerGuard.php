@@ -7,6 +7,22 @@ final class ArenaAnswerGuard
 {
     private const CODE = '~\b(?:def|class|import|return|lambda)\s+|\bmake_(?:move|choice|support)\s*\(|^\s*(?:for|while|if|elif|else)\b.*:|^\s*\w+\s*=(?!=)~miu';
 
+    /** One display-only Python example. The reviewer sees the entire unmodified draft. */
+    public static function snippetRejection(string $code): ?string
+    {
+        if (mb_strlen($code) > 1600 || count(preg_split('~\R~u', $code)) > 20
+            || preg_match('~[;\x60]|https?://|www\.|[\x00-\x08\x0B\x0C\x0E-\x1F]~iu', $code)) {
+            return 'format';
+        }
+        if (preg_match('~\b(?:make_move|choose_move|make_choice|make_support)\b|\bclass\s+Bot\b~iu', $code)) {
+            return 'solution';
+        }
+        if (preg_match('~\b(?:exec|eval|open|compile|input|__import__)\s*\(|\b__\w+__\b~u', $code)) {
+            return 'unsafe';
+        }
+        return null;
+    }
+
     public static function rejection(string $text, array $data, array $sources): ?string
     {
         if (preg_match('~https?://|www\.|\x60{3}|^\s*\~{3}~miu', $text)) return 'format';

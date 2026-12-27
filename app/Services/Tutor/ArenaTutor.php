@@ -26,7 +26,7 @@ final class ArenaTutor
         'coordinates'=>'Объясни правило без числовых примеров координат. Оставь только факты из проверяемой ситуации.',
         'diagnosis'=>'Перепроверь номер строки и факты по коду и входным данным. Дай одну проверяемую гипотезу.',
         'evidence'=>'Используй только подтверждённые сведения и укажи подходящие разделы. При нехватке данных задай уточнение.',
-        'clarity'=>'Сформулируй один короткий намёк и способ проверки, сохрани выбор решения за учеником.',
+        'clarity'=>'Уточни объяснение. Если в учебном режиме ученик просит реализацию своего приёма, дай один короткий snippet с пояснением.',
     ];
 
     private const EXAMPLES = [
@@ -124,12 +124,15 @@ final class ArenaTutor
         $kinds = ['hint','explain','clarify','redirect','reset','off_topic'];
         if ($data['mode'] !== 'debug') $kinds[] = 'rules';
         if ($examples) $kinds[] = 'example';
+        $snippets = $data['mode'] === 'learn' && in_array($data['intent'], ['chat', 'idea'], true);
+        if ($snippets) $kinds[] = 'snippet';
         $data['examples'] = $examples;
         $answer = $this->payload('answer', [
             'answer'=>['type'=>'string'], 'line'=>['type'=>['integer','null']],
             'kind'=>['type'=>'string','enum'=>$kinds],
             'goal'=>['type'=>['string','null']],
             'sources'=>['type'=>'array', 'items'=>['type'=>'string','enum'=>[...$chapters, 'API']]],
+            'snippet'=>$snippets ? ['type'=>['string','null']] : ['type'=>['string','null'],'enum'=>[null]],
             'card'=>['type'=>['string','null'],'enum'=>[null, ...array_keys($examples)]],
         ], $data, false, 'tutor/arena');
         $answer['model'] = $model;
@@ -198,6 +201,13 @@ final class ArenaTutor
         if (!in_array($kind, $kinds, true) || ($card !== null && $kind !== 'example')
             || ($card !== null && (!is_string($card) || !isset($data['examples'][$card])))) return 'mode';
         if ($data['intent'] === 'rules' && !in_array($kind, ['rules','clarify','redirect'], true)) return 'mode';
+        $snippet = $draft['snippet'] ?? null;
+        if ($kind === 'snippet') {
+            if (!is_string($snippet) || trim($snippet) === '') return 'format';
+            if ($reason = ArenaAnswerGuard::snippetRejection($snippet)) return $reason;
+        } elseif ($snippet !== null) {
+            return 'mode';
+        }
         $rules = $kind === 'rules';
         $sources = $draft['sources'] ?? [];
         if (!is_array($sources) || count($sources) > 4 || ($rules && !$sources)) return 'evidence';
@@ -217,7 +227,8 @@ final class ArenaTutor
             || $data['mode'] !== 'learn') $goal = null;
         return [
             'answer'=>trim($draft['answer']), 'line'=>$draft['line'] ?? null,
-            'example'=>$data['examples'][$draft['card'] ?? ''] ?? null, 'guided'=>false,
+            'example'=>$draft['snippet'] ?? $data['examples'][$draft['card'] ?? ''] ?? null,
+            'guided'=>false,
             'kind'=>$draft['kind'] ?? (isset($draft['card']) ? 'example' : 'hint'),
             'goal'=>$goal, 'sources'=>array_values(array_unique($draft['sources'] ?? [])),
         ];
