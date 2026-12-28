@@ -58,8 +58,6 @@ class Watch:
         self.connect()
 
     def progress(self, event):
-        assert event['execution_id'] == self.subscription['execution_id']
-        assert set(event) <= {'execution_id', 'sequence', 'phase', 'completed', 'total'}
         self.events.append((time.monotonic(), event))
         if event['phase'] in ('completed', 'error'):
             self.done.set()
@@ -71,6 +69,12 @@ class Watch:
 
     def wait(self):
         assert self.done.wait(150), 'No terminal WebSocket event'
+        # Check events on the test thread so violations fail the whole run.
+        for _, event in self.events:
+            assert event['execution_id'] == self.subscription['execution_id']
+            assert set(event) <= {'execution_id', 'sequence', 'phase', 'completed', 'total', 'current_test'}
+            if 'current_test' in event:
+                assert event['phase'] == 'testing' and 1 <= event['current_test'] <= event['total']
         assert self.events[-1][1]['phase'] == 'completed', self.events
 
     def close(self):
@@ -88,6 +92,8 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output/'result.json').unlink(missing_ok=True)
     executor, exam = args.executor_dir.resolve(), args.exam_dir.resolve() / 'backend'
+    if not (executor / 'geekexecutor/app.py').is_file():
+        raise SystemExit('Invalid GeekExecutor directory')
     for tool in ('php', 'redis-server', 'docker'):
         if not shutil.which(tool):
             raise SystemExit('Missing executable: ' + tool)
@@ -105,8 +111,11 @@ def main():
 
         def do_POST(self):
             ai_requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+            grade = dict(points=20, comment='Проверено локальным тестовым провайдером.', criteria=[
+                dict(title='Материалы', points=20, maximum=20, comment='Все файлы представлены.'),
+            ])
             result = {'status': 'completed', 'output': [{'type': 'message', 'status': 'completed',
-                'content': [{'type': 'output_text', 'text': '20\nПроверено локальным тестовым провайдером.'}]}]}
+                'content': [{'type': 'output_text', 'text': json.dumps(grade, ensure_ascii=False)}]}]}
             raw = json.dumps(result).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
@@ -129,7 +138,10 @@ def main():
 
             common = dict(os.environ, PYTHONUNBUFFERED='1', OBJC_DISABLE_INITIALIZE_FORK_SAFETY='YES',
                           DOCKER_CONTEXT=args.docker_context, DOCKER_TRANSFER_MODE='cp')
-            cp_env = dict(common, EXECUTOR_QA_MODE='1', EXECUTOR_QA_DIRECTORY=str(folder), APP_ENV='testing',
+            # Both direct checks and platform-mediated grading use the local Responses stub.
+            ai_env = dict(OPENAI_API_KEY='qa-only-local', OPENAI_BASE_URL=urls['ai'] + '/v1',
+                          OPENAI_RESPONSES_URL=urls['ai'] + '/v1/responses', OPENAI_PROXY='', GPT_MODEL='qa-local')
+            cp_env = dict(common, **ai_env, EXECUTOR_QA_MODE='1', EXECUTOR_QA_DIRECTORY=str(folder), APP_ENV='testing',
                 APP_DEBUG='false', APP_KEY='base64:' + base64.b64encode(b'x' * 32).decode(),
                 DB_CONNECTION='sqlite', DB_DATABASE=str(folder / 'submissions.sqlite'), CACHE_DRIVER='array',
                 CACHE_STORE='array', QUEUE_CONNECTION='database', SESSION_DRIVER='file')
@@ -173,9 +185,8 @@ api_bind_addr="[::]:3900"
                 GEEKCLASS_HOST=urls['cp'], CONNECTION_STRING='sqlite:///' + str(folder / 'executor.sqlite') + '?timeout=30',
                 REDIS_URL=f'redis://127.0.0.1:{redis_port}/0', CELERY_BROKER=f'redis://127.0.0.1:{redis_port}/0',
                 TEST_ARTIFACTS_DIR=str(folder / 'executor-cache'), SOCKET_ALLOWED_ORIGINS='*',
-                CHECKER_CLIENTS_JSON=json.dumps(clients), AI_PROVIDER='openai', OPENAI_API_KEY='qa-only-local',
-                OPENAI_RESPONSES_URL=urls['ai'] + '/v1/responses', OPENAI_PROXY='', GPT_PROXY='',
-                GPT_KEY='qa-only-local', GPT_GATEWAY=urls['ai'] + '/v1/responses', GPT_MODEL='qa-local')
+                CHECKER_CLIENTS_JSON=json.dumps(clients), AI_PROVIDER='openai', **ai_env, GPT_PROXY='',
+                GPT_KEY='qa-only-local', GPT_GATEWAY=urls['ai'] + '/v1/responses')
             start(['redis-server', '--bind', '127.0.0.1', '--port', str(redis_port), '--save', '', '--appendonly', 'no'], 'redis', ROOT, common)
             seed = '''from manage import app
 from models import db,User,Test,Variant,Question,Attempt,Answer
@@ -189,14 +200,16 @@ with app.app_context():
  db.session.add_all([t,a,answer]);db.session.commit()
 '''
             subprocess.run([sys.executable, '-c', seed], cwd=exam, env=exam_env, check=True, stdout=subprocess.DEVNULL)
-            subprocess.run([sys.executable, '-m', 'flask', '--app', 'executor_server', 'db', 'upgrade'],
+            subprocess.run([sys.executable, '-m', 'flask', '--app', 'geekexecutor.app:app', 'db', 'upgrade'],
                            cwd=executor, env=executor_env, check=True, stdout=subprocess.DEVNULL)
             start(['php', '-S', urls['cp'].split('//')[1], '-t', str(ROOT / 'public'), str(PHP / 'router.php')], 'cp-http', ROOT, cp_env)
             start(['php', str(PHP / 'console.php'), 'queue:work', '--sleep=1', '--tries=4', '--timeout=240'], 'cp-worker', ROOT, cp_env)
             start([sys.executable, '-m', 'gunicorn', '--bind', urls['exam'].split('//')[1], '--worker-class', 'eventlet', '--workers', '1', 'app:app'], 'exam-http', exam, exam_env)
             start([sys.executable, '-m', 'celery', '-A', 'celery_app.celery', 'worker', '--pool=solo', '--loglevel=WARNING'], 'exam-worker', exam, exam_env)
-            start([sys.executable, '-m', 'gunicorn', '--bind', urls['executor'].split('//')[1], '--worker-class', 'gthread', '--threads', '8', '--workers', '1', 'executor_server:app'], 'executor-http', executor, executor_env)
-            start([sys.executable, '-m', 'celery', '-A', 'executor_queue.celery', 'worker', '--pool=prefork', '--concurrency=2', '--loglevel=WARNING'], 'executor-worker', executor, executor_env)
+            start([sys.executable, '-m', 'gunicorn', '--bind', urls['executor'].split('//')[1], '--worker-class', 'gthread', '--threads', '8', '--workers', '1', 'geekexecutor.app:app'], 'executor-http', executor, executor_env)
+            start([sys.executable, '-m', 'celery', '-A', 'geekexecutor.workers.queue:celery', 'worker', '--pool=prefork', '--concurrency=2', '--loglevel=WARNING'], 'executor-worker', executor, executor_env)
+            # The admin endpoint reads a cached snapshot maintained by this process.
+            start([sys.executable, '-m', 'geekexecutor.workers.maintenance'], 'executor-maintenance', executor, executor_env)
             wait_http(urls['executor'] + '/health', 200)
             wait_http(urls['exam'] + '/api/me', 401)
             wait_http(urls['cp'] + '/api/executor/executions/no/input', 401)
@@ -307,11 +320,13 @@ with app.app_context():
             ai_watch = Watch(bundle['subscription'])
             watches.append(ai_watch)
             ai_watch.wait()
-            assert cp_view(bundle)['points'] == 20
+            graded = cp_view(bundle)
+            assert graded['points'] == 20 and graded['criteria'][0]['title'] == 'Материалы'
             provider = json.dumps(ai_requests, ensure_ascii=False)
             assert all(value in provider for value in ('input_image', 'QA_WORKBOOK_VALUE', 'QA_NOTEBOOK_VALUE', 'QA PRIVATE RUBRIC'))
             public = call(exam_student, 'GET', urls['exam'] + '/api/executions/' + exam_link['execution_id']).json()
-            assert public['statistics']['tests_passed'] == 2 and '17 25' not in json.dumps(public)
+            assert public['report']['passed'] == public['report']['total'] == 2
+            assert 'expected' not in public['report']['tests'][1] and '17 25' not in json.dumps(public)
             call(exam_student, 'POST', urls['exam'] + '/api/callback/check', 404, json={'callback_id': 1, 'points': 3})
             with sqlite3.connect(folder / 'exam.sqlite') as db:
                 assert db.execute('SELECT points,check_state FROM answers WHERE id=1').fetchone() == (3.0, 'checked')

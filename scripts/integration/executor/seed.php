@@ -3,9 +3,10 @@ require __DIR__.'/bootstrap.php';
 [$app,$kernel,$directory,$settings]=executorQaApp(true);
 Illuminate\Support\Facades\DB::statement('PRAGMA journal_mode=WAL');
 // No artificial deadline penalties or unrelated automatic achievements in the integration fixture.
-Illuminate\Support\Facades\DB::table('task_deadlines')->where('task_id',12)->delete();
 Illuminate\Support\Facades\DB::table('tasks')->where('id',12)->update(['generates_ai_achievement'=>false]);
 $task=App\Task::findOrFail(12);
+// An explicit task override also disables deadlines inherited from the UI fixture's lesson.
+app(App\Services\CourseDeadlineService::class)->set(App\Course::findOrFail(1), $task, null);
 app(App\Services\CodeChecking\Configuration::class)->save($task,[
     'language'=>'python','allowed_languages'=>['python','cpp'],'submission_modes'=>['files','code','project','repository'],
     'check_type'=>'tests','test_config'=>['time_limit'=>5,'memory_limit'=>512,'process_limit'=>64,'disable_swap'=>true,

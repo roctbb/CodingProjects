@@ -4,19 +4,20 @@
 очереди, S3, ключи или платного AI-провайдера. Запускать из Coding Projects.
 Все адреса привязаны к `127.0.0.1`, каждый запуск создаёт временные SQLite,
 отдельный Redis и приватный S3 bucket в одноразовом Docker-контейнере.
-Для GeekExecutor поднимаются два процесса Celery prefork; Laravel и GeekExam
+Для GeekExecutor запускаются Celery с двумя процессами prefork и сервис
+обновления статуса и восстановления очереди. Laravel и GeekExam
 получают отдельные workers. Подмена авторизации действует только во входной
 точке стенда при `EXECUTOR_QA_MODE=1`, не в маршрутах приложения.
 
 ## Подготовка и запуск
 
 Нужны установленные зависимости Coding Projects (`composer install`,
-`npm install`, `npm run build`), PHP с SQLite, `redis-server`, Python с
+`npm install`, `npm run build`), PHP с SQLite, `redis-server`, Python 3.12 с
 зависимостями GeekExecutor, а также `eventlet`, `openpyxl` и Socket.IO-клиент
 с WebSocket. Например, в отдельном Python-окружении:
 
 ```bash
-python3 -m pip install -r /path/to/GeekExecutor/requirements.txt eventlet openpyxl 'python-socketio[client]'
+python3 -m pip install -e '/path/to/GeekExecutor[dev]' eventlet openpyxl
 ```
 
 GeekExam и GeekExecutor должны быть доступны как локальные checkout.
