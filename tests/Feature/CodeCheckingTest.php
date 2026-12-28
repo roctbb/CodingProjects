@@ -1056,6 +1056,43 @@ class CodeCheckingTest extends TestCase
         $this->login()->get($result['files'][0]['download_url'])->assertOk()->assertStreamedContent("  print(2+3)\n");
     }
 
+    public function test_teacher_can_keep_but_cannot_replace_an_installed_checker(): void
+    {
+        $service = app(\App\Services\CodeChecking\Configuration::class);
+        $task = \App\Task::findOrFail(12);
+        $binding = ['suite_id'=>'example','suite_version'=>str_repeat('a',64),
+            'language'=>'python','points'=>(int)$task->max_mark];
+        $config = ['language'=>'python','check_type'=>'tests','test_mode'=>'suite',
+            'test_config'=>$binding,'submission_modes'=>['code'],'allows_test_reveals'=>false];
+        CodeTaskChecker::create(['task_id'=>12,'config'=>$config,'revision'=>str_repeat('b',64),
+            'updated_by'=>1,'allows_test_reveals'=>false]);
+        $saved = $service->save($task, $config, 1);
+        $this->assertSame($binding, $saved->config['test_config']);
+        $this->assertArrayNotHasKey('test_config', $service->publicSettings($saved));
+        foreach (['suite_id'=>'other','suite_version'=>'next','bundle'=>[]] as $key=>$value) {
+            $modified = $config;
+            $modified['test_config'][$key] = $value;
+            try {
+                $service->save($task, $modified, 1);
+                $this->fail('Changing an installed checker should be rejected.');
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $error) {
+                $this->assertSame(422, $error->getStatusCode());
+            }
+        }
+        $this->assertSame($binding, $saved->fresh()->config['test_config']);
+    }
+
+    public function test_native_exact_io_preserves_the_configured_number_of_input_prompts(): void
+    {
+        $service = app(\App\Services\CodeChecking\Configuration::class);
+        $config = ['comparison'=>'exact','input_prompts'=>2,
+            'tests'=>[['input'=>"a\nb\n",'output'=>'ab','is_public'=>false]]];
+        $saved = $service->io($config, 10);
+        $this->assertSame(2, $service->io($saved, 10)['input_prompts']);
+        unset($config['input_prompts']);
+        $this->assertArrayNotHasKey('input_prompts', $service->io($config, 10));
+    }
+
     public function test_suite_diagnostics_with_hidden_data_are_visible_only_to_teachers(): void
     {
         $created=$this->createSubmission();

@@ -89,10 +89,20 @@ class Configuration
             $config['test_config'] = $this->io($tests, (int) $task->max_mark, diagnostic: $combined);
         }
         if ($data['check_type']==='tests' && $config['test_mode']==='suite') {
-            $config['test_config']=app(LegacySuites::class)->validate($data['test_config']??[],$config['language'],(int)$task->max_mark);
-            $existing=CodeTaskChecker::find($task->id);
-            abort_unless($existing && ($existing->config['test_mode']??null)==='suite'
-                && $config['test_config']===$existing->config['test_config'],422,'Checking suites are installed only by the reviewed migration.');
+            // Installed checkers are assigned by the operator. Saving a task may
+            // keep its frozen binding, never supply new code or select a different checker.
+            $existing = CodeTaskChecker::find($task->id);
+            $binding = $existing?->config['test_config'] ?? null;
+            abort_unless(($existing?->config['test_mode'] ?? null) === 'suite' && is_array($binding)
+                && ($data['test_config'] ?? null) === $binding, 422, 'Invalid checker binding.');
+            if (isset($binding['bundle'])) {
+                app(LegacySuites::class)->validate($binding, $config['language'], (int) $task->max_mark);
+            } else {
+                abort_unless(($binding['language'] ?? null) === $config['language']
+                    && ($binding['points'] ?? null) === (int) $task->max_mark, 422,
+                    'Язык и максимум баллов должны совпадать с настройками проверяющего сценария.');
+            }
+            $config['test_config'] = $binding;
             abort_unless($config['allowed_languages']===[$config['language']] && !in_array('text',$config['submission_modes'],true),422);
         }
         $task->update(['is_code' => $config['check_type'] !== 'manual']);
@@ -116,6 +126,8 @@ class Configuration
             'time_limit' => 'required|integer|min:1|max:30', 'output_limit' => 'required|integer|min:1024|max:8388608',
             'memory_limit' => 'required|integer|min:128|max:2048', 'process_limit' => 'required|integer|min:16|max:256',
             'disable_swap' => 'required|boolean',
+            'input_prompts' => 'sometimes|integer|min:0|max:20',
+            'continue_after_public_failure' => 'sometimes|boolean',
             'absolute_tolerance' => 'required|numeric|min:0|max:1', 'relative_tolerance' => 'required|numeric|min:0|max:1',
             'tests' => 'required|array|min:1|max:50', 'tests.*' => 'required|array',
             'tests.*.is_public' => 'required|boolean',
@@ -150,6 +162,10 @@ class Configuration
             'output_limit', 'memory_limit', 'process_limit', 'disable_swap', 'absolute_tolerance', 'relative_tolerance']));
         foreach (['time_limit', 'output_limit', 'memory_limit', 'process_limit'] as $key) $result[$key] = (int) $result[$key];
         $result['disable_swap'] = (bool) $result['disable_swap'];
+        if (!empty($config['input_prompts']) && $config['comparison'] === 'exact') {
+            $result['input_prompts'] = (int) $config['input_prompts'];
+        }
+        if (!empty($config['continue_after_public_failure'])) $result['continue_after_public_failure'] = true;
         foreach (['absolute_tolerance', 'relative_tolerance'] as $key) $result[$key] = (string) $result[$key];
         if ($result['scoring'] === 'groups' || $diagnostic) {
             Validator::make($config, ['groups' => 'required|array|min:1|max:50',
