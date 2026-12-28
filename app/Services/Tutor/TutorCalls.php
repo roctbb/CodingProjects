@@ -9,6 +9,7 @@ use Illuminate\Support\Arr;
 trait TutorCalls
 {
     private const DRAFT_BYTES = 8192;
+    private const OUTPUT_TOKENS = 1200;
 
     public function __construct(private ApiClient $api, private AiSettings $settings) {}
 
@@ -26,7 +27,7 @@ trait TutorCalls
             $file = $canCheck ? "$stage-review" : 'missing-source';
             $instruction .= "\n".file_get_contents(resource_path("tutor/$file.txt"));
         }
-        return ['model'=>$model,'store'=>false,'max_output_tokens'=>1200,'instructions'=>$instruction,
+        return ['model'=>$model,'store'=>false,'max_output_tokens'=>self::OUTPUT_TOKENS,'instructions'=>$instruction,
             'reasoning'=>['effort'=>$effort],'input'=>json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),
             'text'=>['format'=>['type'=>'json_schema','name'=>"tutor_$stage",'strict'=>true,'schema'=>$this->object($fields)]]];
     }

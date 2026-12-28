@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Services\Tutor\ArenaAnswerGuard;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -176,6 +177,53 @@ final class ArenaTutorTest extends DeadlineFeatureCase
             'turn'=>['source'=>'local_check','start'=>[2,10],'before'=>$board]])
             ->assertOk()->assertJsonPath('answer',$text);
         Http::assertSentCount(4);
+    }
+
+    public function test_the_same_hypothetical_positions_reach_both_model_calls(): void
+    {
+        $text = 'По твоему условию из (1, 1) в (2, 2) пройти нельзя. Стена в (1, 2) закрывает угол.';
+        $this->stub(['kind'=>'rules', 'answer'=>$text, 'sources'=>['Поле']]);
+        $this->ask(['intent'=>'rules', 'chapters'=>['Поле'=>'Стена сбоку закрывает угол.'],
+            'question'=>'На клетке 1, 1. Хочу на клетку 2,2. В 2 1 пусто. В клетке 1, 2 стена. Можно?'])
+            ->assertOk()->assertJsonPath('answer', $text);
+        Http::assertSentCount(2);
+        foreach (Http::recorded() as [$request]) {
+            $input = json_decode($request['input'], true);
+            $this->assertSame([[1, 1], [2, 2], [2, 1], [1, 2]], $input['question_points']);
+            $this->assertSame(!isset($input['draft']), str_contains($request['instructions'], 'виды преград'));
+        }
+    }
+
+    public function test_question_cells_are_ordered_pairs_never_independent_axes_or_replay_evidence(): void
+    {
+        $data = ['question'=>"Герой в 16 19\nДерево в 16 16\nВраг в 15 12. Попаду?", 'turn'=>['source'=>'draft']];
+        $this->assertSame([[16, 19], [16, 16], [15, 12]], ArenaAnswerGuard::questionPoints($data));
+        $this->assertNull(ArenaAnswerGuard::rejection('Если герой стоит в (16,19), цель в (15, 12) смещена.', $data, []));
+        foreach (['В (19, 16).', 'На клетке 15,19.', 'Цель в 16 12.', 'В (999999999999999, 19).'] as $text) {
+            $this->assertSame('coordinates', ArenaAnswerGuard::rejection($text, $data, []));
+        }
+        $draft = ['answer'=>'Преграда в (4, 7). При проверке броска учитывай препятствия на его пути.'];
+        $this->assertNull(ArenaAnswerGuard::withoutUnsupportedSentence($draft, $data, 'coordinates'));
+        foreach (['local_check', 'snapshot', 'draft'] as $source) {
+            $data['turn'] = ['source'=>$source, 'start'=>[3, 5]];
+            $this->assertSame([], ArenaAnswerGuard::questionPoints($data));
+            $this->assertSame('coordinates', ArenaAnswerGuard::rejection('Цель в (15,12).', $data, []));
+            $this->assertNull(ArenaAnswerGuard::rejection('Старт в (3,5).', $data, []));
+        }
+    }
+
+    public function test_cells_are_bounded_and_distinct_from_counts_and_literal_indices(): void
+    {
+        $q = "От (-1, 3) к [4;2], x=4 y=2. Точка:5,6. В 2, 3 хода?\n"
+            ."# (8, 8)\nreturn (7, 7)\n\x60\x60\x60python\np = (9, 9)\n\x60\x60\x60\nfield[10][17]";
+        $data = ['question'=>$q, 'code'=>'print(field[10][17])'];
+        $this->assertSame([[-1, 3], [4, 2], [5, 6]], ArenaAnswerGuard::questionPoints($data));
+        $this->assertCount(12, ArenaAnswerGuard::questionPoints(['question'=>implode(' ',
+            array_map(fn ($x) => "($x, 0)", range(0, 20)))]));
+        $this->assertNull(ArenaAnswerGuard::rejection('Проверь индекс в `field[10][17]`.', $data, []));
+        foreach (['Позиция (10, 17).', 'Индекс `field[17][10]`.', 'Индекс `ield[10][17]`.'] as $text) {
+            $this->assertSame('coordinates', ArenaAnswerGuard::rejection($text, $data, []));
+        }
     }
 
     public function test_only_verbatim_documented_signatures_are_allowed_as_api_references(): void
@@ -411,15 +459,15 @@ final class ArenaTutorTest extends DeadlineFeatureCase
         $snippet = ['kind'=>'snippet','answer'=>'Сохраняем посещённые вершины.'];
         $this->sequence(
             $snippet + ['snippet'=>$code], ['on_topic'=>true,'allow'=>true,'reason'=>'ok'],
-            $snippet + ['snippet'=>$code."\npass"],
-            $snippet + ['snippet'=>implode("\r", $lines)."\rpass"],
-            $snippet + ['snippet'=>str_repeat('x',1601)]
+            ...array_fill(0, 2, $snippet + ['snippet'=>$code."\npass"]),
+            ...array_fill(0, 2, $snippet + ['snippet'=>implode("\r", $lines)."\rpass"]),
+            ...array_fill(0, 2, $snippet + ['snippet'=>str_repeat('x',1601)])
         );
         $this->ask(['intent'=>'idea'])->assertOk()->assertJsonPath('example',$code);
         for ($i=0; $i<3; $i++) {
             $this->ask(['intent'=>'idea'])->assertOk()->assertJsonPath('example',null)->assertJsonPath('guided',true);
         }
-        Http::assertSentCount(5);
+        Http::assertSentCount(8);
     }
 
     public function test_fragments_cannot_override_modes_or_supply_a_bot(): void
@@ -429,7 +477,7 @@ final class ArenaTutorTest extends DeadlineFeatureCase
             ['card'=>'set'] + $snippet,
             ['snippet'=>"def make_move(x, y, board):\n    return 'right'"] + $snippet,
             ['kind'=>'hint'] + $snippet,
-            ['snippet'=>'a=1; b=2'] + $snippet);
+            ['snippet'=>'a=1; b=2'] + $snippet, ['snippet'=>'a=1; b=2'] + $snippet);
         foreach ([
             ['mode'=>'reference'], ['mode'=>'debug'], ['intent'=>'rules','chapters'=>['Поле'=>'Описание поля']], ['intent'=>'turn'],
             ['intent'=>'idea'], [], [], [],
@@ -437,7 +485,7 @@ final class ArenaTutorTest extends DeadlineFeatureCase
             $this->ask($case + ['intent'=>'chat'])->assertOk()->assertJsonPath('guided',true)
                 ->assertJsonPath('example',null);
         }
-        Http::assertSentCount(8);
+        Http::assertSentCount(9);
     }
 
     public function test_review_of_a_continuation_includes_prior_fragments_and_can_stop_assembly(): void
@@ -462,7 +510,207 @@ final class ArenaTutorTest extends DeadlineFeatureCase
     public function test_rejected_snippet_is_never_returned(): void
     {
         $this->stub(['kind'=>'snippet','snippet'=>'best = max(scores)','answer'=>'Выбери максимальный счёт.'], false);
-        $this->ask(['intent'=>'chat'])->assertOk()->assertJsonPath('example',null)->assertJsonPath('guided',true);
+        $this->ask(['intent'=>'chat'])->assertOk()->assertJsonPath('example',null)->assertJsonPath('guided',true)
+            ->assertJsonMissing(['answer'=>'Выбери максимальный счёт.'])
+            ->assertJsonFragment(['answer'=>'Я могу написать ветку по твоему правилу. При каком условии герой должен выполнить выбранное тобой действие?']);
+        Http::assertSentCount(4);
+    }
+
+    public function test_student_chosen_branch_can_be_rewritten_and_must_pass_fresh_review(): void
+    {
+        $branch = "    if \"repair 1\" in state[\"actions\"]:\n        return \"repair 1\"";
+        $this->sequence(
+            ['kind'=>'snippet','snippet'=>'return "collect"','answer'=>'Сначала накопи снег.'],
+            ['on_topic'=>true,'allow'=>false,'reason'=>'strategy'],
+            ['kind'=>'snippet','snippet'=>$branch,'answer'=>'Замени условие в строке 2.', 'line'=>2],
+            ['on_topic'=>true,'allow'=>true,'reason'=>'ok']
+        );
+        $this->ask(['intent'=>'chat', 'character'=>'snowman',
+            'question'=>'Хочу чинить первый блок, как только ремонт доступен. Напиши условие.',
+            'code'=>"def make_move(x, y, field, state):\n    if health == 1:\n        return 'repair 1'\n    return 'stay'"])
+            ->assertOk()->assertJsonPath('example',$branch)->assertJsonPath('line',2)
+            ->assertJsonPath('tokens',528)->assertJsonPath('guided',false);
+        $requests = Http::recorded();
+        $this->assertSame($requests[0][0]['input'], $requests[2][0]['input']);
+        $this->assertStringNotContainsString('накопи снег', $requests[2][0]['instructions']);
+        $this->assertSame($branch, json_decode($requests[3][0]['input'], true)['draft']['snippet']);
+        $usage = json_decode(DB::table('student_tutor_usage')->value('usage'), true);
+        $this->assertTrue($usage['retried']);
+        $this->assertNull($usage['final_rejection']);
+        $this->assertSame(64, strlen($usage['prompt_version']));
+        $this->assertSame('strategy', $usage['calls'][1]['rejection']);
+        Http::assertSentCount(4);
+    }
+
+    public function test_invalid_format_can_be_replaced_with_a_complete_checked_helper(): void
+    {
+        $code = "def closest(points, x, y):\n    if not points:\n        return None\n    return min(points, key=lambda p: abs(p[0]-x) + abs(p[1]-y))";
+        $this->sequence(
+            ['kind'=>'snippet','snippet'=>'x=1; y=2','answer'=>'Сбой формата.'],
+            ['kind'=>'snippet','snippet'=>$code,'answer'=>'Функция возвращает ближайшую точку или None.'],
+            ['on_topic'=>true,'allow'=>true,'reason'=>'ok']
+        );
+        $this->ask(['intent'=>'idea','question'=>'Напиши функцию поиска ближайшей точки по манхэттенскому расстоянию.'])
+            ->assertOk()->assertJsonPath('example', $code)->assertJsonPath('tokens',396);
+        $this->assertSame('format', $this->calls()[0]['rejection']);
+        Http::assertSentCount(3);
+    }
+
+    public function test_failed_diagnosis_reuses_only_confirmed_line_and_varies_repeated_hint(): void
+    {
+        $draft = ['answer'=>'Непроверенное объяснение.'];
+        $reject = ['on_topic'=>true, 'allow'=>false, 'reason'=>'diagnosis'];
+        $this->sequence($draft, $reject, $draft, $reject, $draft, $reject, $draft, $reject);
+        $data = ['intent'=>'chat', 'turn'=>['source'=>'local_check',
+            'error'=>['line'=>2, 'message'=>'Детали ошибки'], 'logs'=>['Содержимое журнала']]];
+        $first = $this->ask($data)->assertOk()->assertJsonPath('guided',true)->json('answer');
+        $this->assertStringContainsString('строку 2', $first);
+        $this->assertStringNotContainsString('Непроверенное', $first);
+        $this->assertStringNotContainsString('Детали ошибки', $first);
+        $this->assertStringNotContainsString('Содержимое журнала', $first);
+        $data['history'] = [['question'=>'Почему я на месте?', 'answer'=>$first, 'same_chat'=>true,
+            'character'=>'elf', 'slot'=>'p2']];
+        $next = $this->ask($data)->assertOk()->assertJsonPath('guided',true)->json('answer');
+        $this->assertNotSame($first, $next);
+        Http::assertSentCount(8);
+    }
+
+    public function test_partial_json_is_never_shown_or_automatically_rebilled(): void
+    {
+        Http::fakeSequence()->push(['status'=>'completed',
+            'usage'=>['input_tokens'=>100,'output_tokens'=>1200,'total_tokens'=>1300],
+            'output'=>[['type'=>'message','content'=>[['type'=>'output_text','text'=>'{"answer":"черновик']]]]]);
+        $this->ask(['intent'=>'chat'])->assertStatus(502)->assertJsonPath('message','arena_tutor_incomplete');
+        $this->assertSame('incomplete',$this->calls()[0]['rejection']);
+        Http::assertSentCount(1);
+    }
+
+    public function test_only_requested_algorithm_code_has_extra_generation_room(): void
+    {
+        $this->stub(['kind'=>'hint','answer'=>'Проверь, как отмечены посещённые вершины.']);
+        $questions = [
+            ['Напиши функцию BFS с параметром diag.', 1600],
+            ['Хочу сделать алгоритм поиска пути для своего героя.', 1600],
+            ['Дай BFS.', 1600],
+            ['Нужна функция DFS.', 1600],
+            ['Хочу понять алгоритм BFS.', 1200],
+            ['Какой алгоритм нужен для поиска пути?', 1200],
+            ['Дай подсказку по алгоритму BFS.', 1200],
+            ['Покажи, как работает алгоритм BFS.', 1200],
+            ['Объясни без кода, как работает BFS.', 1200],
+            ['Покажи алгоритм поиска пути, только логику.', 1200],
+            ['Напиши проверку правого края карты.', 1200],
+            ['Какой алгоритм мне использовать?', 1200],
+        ];
+        foreach ($questions as $i => [$q, $size]) {
+            $this->ask(['intent'=>'chat','question'=>$q])->assertOk();
+            $first = Http::recorded()[2 * $i][0];
+            $second = Http::recorded()[2 * $i + 1][0];
+            $this->assertSame($size, $first['max_output_tokens']);
+            $this->assertSame(1200, $second['max_output_tokens']);
+            $this->assertSame($size > 1200, str_contains($first['instructions'], 'одну самостоятельную функцию'));
+        }
+    }
+
+    public function test_rules_format_repair_keeps_the_restricted_schema_and_cited_sources(): void
+    {
+        $text = 'Ключом служит пара координат клетки. Если записи нет, на ней нет маяка.';
+        $this->sequence(
+            ['kind'=>'rules', 'answer'=>'Неудачное описание поля.', 'sources'=>['Карта']],
+            ['allow'=>false,'on_topic'=>true,'reason'=>'format'],
+            ['kind'=>'rules', 'answer'=>$text, 'sources'=>['Карта']],
+            ['allow'=>true,'on_topic'=>true,'reason'=>'ok']
+        );
+        $this->ask(['intent'=>'rules','question'=>'Как найти маяк?', 'chapters'=>['Карта'=>$text]])
+            ->assertOk()->assertJsonPath('answer',$text)->assertJsonPath('tokens',528);
+        Http::assertSentCount(4);
+        $next = Http::recorded()[2][0];
+        $this->assertSame(Http::recorded()[0][0]['input'], $next['input']);
+        $this->assertSame(Http::recorded()[0][0]['text'], $next['text']);
+        $this->assertStringContainsString('обычными словами', $next['instructions']);
+        $this->assertStringNotContainsString('Неудачное описание поля', $next['input']);
+        $this->assertSame([null], $next['text']['format']['schema']['properties']['snippet']['enum']);
+        $this->assertSame('format', $this->calls()[1]['rejection']);
+    }
+
+    public function test_rules_do_not_get_a_code_retry_on_a_local_format_failure(): void
+    {
+        $this->sequence(['kind'=>'rules', 'answer'=>'', 'sources'=>['Карта']]);
+        $this->ask(['intent'=>'rules','question'=>'Как найти маяк?', 'chapters'=>['Карта'=>'Маяк на карте.']])
+            ->assertOk()->assertJsonPath('guided',true);
+        Http::assertSentCount(1);
+    }
+
+    private function cappedResponse(int $limit = 1200): array
+    {
+        return ['status'=>'incomplete', 'incomplete_details'=>['reason'=>'max_output_tokens'],
+            'usage'=>['input_tokens'=>100, 'output_tokens'=>$limit, 'total_tokens'=>100 + $limit],
+            'output'=>[['type'=>'message','content'=>[['type'=>'output_text','text'=>'{"answer":"discarded']]]]];
+    }
+
+    public function test_confirmed_generation_limit_uses_one_fresh_smaller_attempt_and_a_review(): void
+    {
+        $code = "def inside(x, y, width, height):\n    return 0 <= x < width and 0 <= y < height";
+        $complete = fn ($draft) => ['status'=>'completed',
+            'usage'=>['input_tokens'=>100, 'output_tokens'=>32, 'total_tokens'=>132],
+            'output'=>[['type'=>'message','content'=>[['type'=>'output_text','text'=>json_encode($draft)]]]]];
+        Http::fakeSequence()->push($this->cappedResponse())
+            ->push($complete(['kind'=>'snippet', 'snippet'=>$code, 'answer'=>'Это проверка границы для одного шага.']))
+            ->push($complete(['allow'=>true, 'on_topic'=>true, 'reason'=>'ok']));
+        $this->ask(['intent'=>'chat','question'=>'Напиши функцию обхода с проверкой границ.'])
+            ->assertOk()->assertJsonPath('example', $code)->assertJsonPath('tokens', 1564)->assertJsonPath('guided', false);
+        $calls = $this->calls();
+        $this->assertSame(['answer','answer','check'], array_column($calls, 'stage'));
+        $this->assertSame('incomplete', $calls[0]['rejection']);
+        $this->assertStringContainsString('до 10 строк', Http::recorded()[1][0]['instructions']);
+        foreach (Http::recorded() as [$request]) {
+            $this->assertSame(1200, $request['max_output_tokens']);
+            $this->assertStringNotContainsString('discarded', $request->body());
+        }
+        $this->assertSame($code, json_decode(Http::recorded()[2][0]['input'], true)['draft']['snippet']);
+    }
+
+    public function test_second_generation_limit_returns_a_safe_prompt_without_a_third_attempt(): void
+    {
+        Http::fakeSequence()->push($this->cappedResponse(1600))->push($this->cappedResponse(1600));
+        $response = $this->ask(['intent'=>'idea', 'question'=>'Дай код для поиска пути.'])
+            ->assertOk()->assertJsonPath('guided', true)->assertJsonPath('tokens', 3400);
+        $this->assertStringContainsString('Фрагмент не поместился', $response->json('answer'));
+        $this->assertStringNotContainsString('discarded', $response->getContent());
+        Http::assertSentCount(2);
+    }
+
+    public function test_retry_is_not_available_for_hints_diagnostics_or_unconfirmed_limits(): void
+    {
+        $cap = $this->cappedResponse();
+        $call = ['intent'=>'chat', 'question'=>'Напиши код для одного перехода.'];
+        $requests = [
+            [$cap, ['intent'=>'chat', 'question'=>'Дай подсказку без кода про функцию.']],
+            [$cap, ['intent'=>'chat', 'question'=>'Хочу понять алгоритм BFS.']],
+            [$cap, ['intent'=>'chat', 'question'=>'Дай подсказку по алгоритму BFS.']],
+            [$cap, ['intent'=>'chat', 'question'=>'Объясни, что делает эта функция.']],
+            [$cap, ['intent'=>'debug', 'question'=>'Исправь код.']],
+            [$cap, ['turn'=>['source'=>'local_check', 'action'=>'explain']] + $call],
+            [array_replace($cap, ['incomplete_details'=>['reason'=>'other']]), $call],
+            [array_replace($cap, ['usage'=>['output_tokens'=>1200]]), $call],
+            [array_replace($cap, ['usage'=>['input_tokens'=>50, 'output_tokens'=>100]]), $call],
+            [array_replace($cap, ['status'=>'completed']), $call],
+        ];
+        $sequence = Http::fakeSequence();
+        foreach ($requests as [$response]) $sequence->push($response);
+        foreach ($requests as $i => [, $payload]) {
+            $this->ask($payload)->assertStatus(502);
+            Http::assertSentCount($i + 1);
+        }
+    }
+
+    public function test_checker_limit_never_creates_a_second_generation(): void
+    {
+        Http::fakeSequence()->push(['status'=>'completed',
+            'usage'=>['input_tokens'=>100, 'output_tokens'=>32, 'total_tokens'=>132],
+            'output'=>[['type'=>'message','content'=>[['type'=>'output_text','text'=>'{"answer":"Проверь границу."}']]]]])
+            ->push($this->cappedResponse());
+        $this->ask(['intent'=>'chat', 'question'=>'Напиши код для одного перехода.'])->assertStatus(502);
         Http::assertSentCount(2);
     }
 
@@ -498,6 +746,72 @@ final class ArenaTutorTest extends DeadlineFeatureCase
             })->all());
     }
 
+    public function test_game_controls_do_not_enter_either_prompt_and_reject_custom_entrypoint(): void
+    {
+        $extra = ['intent'=>'chat', 'game'=>'harbor_v2', 'controls'=>[
+            'entrypoints'=>['bid'], 'steps_field'=>'paths', 'public_faq'=>false,
+        ], 'turn'=>['source'=>'local_check', 'state'=>['paths'=>['east'=>[1,2]],'positions'=>(object)[], 'tags'=>[]]]];
+        $this->sequence(
+            ['kind'=>'snippet','answer'=>'Готово.','snippet'=>'def bid(n): return 3'],
+            ['kind'=>'hint','answer'=>'Проверь шаг в (1, 2).'],
+            ['allow'=>true, 'on_topic'=>true, 'reason'=>'ok']
+        );
+        $this->ask($extra)->assertOk()->assertJsonPath('example',null)->assertJsonPath('guided',true);
+        $this->ask($extra)->assertOk()->assertJsonPath('answer','Проверь шаг в (1, 2).');
+        Http::assertSentCount(3);
+        foreach (Http::recorded() as [$request]) {
+            $input = json_decode($request['input']);
+            $this->assertFalse(property_exists($input, 'controls'));
+            $this->assertInstanceOf(\stdClass::class, $input->turn->state->positions);
+            $this->assertSame([], $input->turn->state->tags);
+        }
+        $this->ask(['controls'=>['entrypoints'=>['not(a.name)']]])->assertStatus(422);
+    }
+
+    public function test_package_controls_apply_to_prose_and_multibyte_map_symbols(): void
+    {
+        $data = ['controls'=>['entrypoints'=>['bid'], 'empty_cell'=>'_'], 'rules'=>'Вызов bid(n).',
+            'turn'=>['source'=>'local_check', 'before'=>['⚓_']]];
+        $this->assertNull(ArenaAnswerGuard::rejection('Источник `bid(n)`.', $data, ['API']));
+        $this->assertSame('solution', ArenaAnswerGuard::rejection('Вызови bid(12).', $data, []));
+        $this->assertSame('solution', ArenaAnswerGuard::snippetRejection('bid = lambda n: 12', $data));
+        $this->assertNull(ArenaAnswerGuard::snippetRejection('return bid + 1', $data));
+        $this->assertSame('solution', ArenaAnswerGuard::snippetRejection('return make_move'));
+        $this->assertNull(ArenaAnswerGuard::rejection('Якорь в (0, 0).', $data, []));
+        $this->assertSame('coordinates', ArenaAnswerGuard::rejection('Якорь в (0, 1).', $data, []));
+        $this->assertSame('coordinates', ArenaAnswerGuard::rejection('Якорь в (0, 2).', $data, []));
+    }
+
+    public function test_wrong_line_in_automatic_review_is_repaired_once_before_review(): void
+    {
+        $this->sequence(
+            ['answer'=>'Ошибку ищи в начале.', 'line'=>1],
+            ['answer'=>'Проверь имя во второй строке.', 'line'=>2],
+            ['allow'=>true, 'on_topic'=>true, 'reason'=>'ok']
+        );
+        $this->ask(['intent'=>'chat','turn'=>['source'=>'local_check', 'review'=>['passed'=>0,'total'=>1],
+            'error'=>['line'=>2,'kind'=>'runtime','message'=>'NameError']]])
+            ->assertOk()->assertJsonPath('line',2);
+        Http::assertSentCount(3);
+        $this->assertSame('observation', $this->calls()[0]['rejection']);
+        $this->assertSame(Http::recorded()[0][0]['input'], Http::recorded()[1][0]['input']);
+    }
+
+    public function test_reviewer_can_request_a_fresh_implementation_without_forwarding_rejected_code(): void
+    {
+        $this->sequence(
+            ['kind'=>'snippet','answer'=>'Считаем варианты.','snippet'=>'return length(options)'],
+            ['allow'=>false,'on_topic'=>true,'reason'=>'implementation'],
+            ['kind'=>'snippet','answer'=>'Используй встроенную функцию.','snippet'=>'return len(options)'],
+            ['allow'=>true,'on_topic'=>true,'reason'=>'ok']
+        );
+        $this->ask(['intent'=>'chat'])->assertOk()->assertJsonPath('example','return len(options)');
+        Http::assertSentCount(4);
+        $this->assertSame('implementation', $this->calls()[1]['rejection']);
+        $this->assertStringNotContainsString('length(options)', Http::recorded()[2][0]['input']);
+        $this->assertStringNotContainsString('length(options)', Http::recorded()[3][0]['input']);
+    }
+
     public function test_cache_only_reuses_verified_public_rules_with_identical_context(): void
     {
         Http::fake(function ($request) {
@@ -506,12 +820,84 @@ final class ArenaTutorTest extends DeadlineFeatureCase
             return Http::response(['usage'=>['input_tokens'=>10, 'output_tokens'=>2, 'total_tokens'=>12],
                 'output'=>[['type'=>'message','content'=>[['type'=>'output_text','text'=>json_encode($reply)]]]]]);
         });
-        $base = ['intent'=>'chat','code'=>null,'question'=>'Как работает ветер?', 'history'=>[], 'chapters'=>['Погода'=>'Ветер меняет шаг.']];
+        $base = ['intent'=>'chat','code'=>null,'question'=>'Как работает ветер?', 'history'=>[],
+            'controls'=>['public_faq'=>true], 'chapters'=>['Погода'=>'Ветер меняет шаг.']];
         $this->ask($base)->assertOk()->assertJsonPath('cached',false);
         $this->ask($base)->assertOk()->assertJsonPath('cached',true)->assertJsonPath('tokens',0);
         $this->ask(['chapters'=>['Погода'=>'Новые правила.']] + $base)->assertOk()->assertJsonPath('cached',false);
         $this->ask(['code'=>'print(1)'] + $base)->assertOk()->assertJsonPath('cached',false);
         $this->ask(['history'=>[['question'=>'А вчера?']]] + $base)->assertOk()->assertJsonPath('cached',false);
         Http::assertSentCount(8);
+    }
+
+    public function test_snippet_is_placed_and_normalized_before_independent_review(): void
+    {
+        $this->stub([
+            'kind'=>'snippet', 'edit'=>['start'=>5, 'end'=>5], 'line'=>5,
+            'snippet'=>"\x60\x60\x60python\nreturn a + 1\n\x60\x60\x60",
+            'answer'=>'Исправь последнюю строку. Прибавь единицу к аргументу.',
+        ]);
+        $this->ask(['intent'=>'chat', 'code'=>"# Имя\n\n\ndef increment(a):\n    return b + 1"])
+            ->assertOk()->assertJsonPath('edit.start', 5)->assertJsonPath('example', '    return a + 1');
+        $requests = Http::recorded();
+        $schema = $requests[0][0]['text']['format']['schema'];
+        $this->assertContains('edit', $schema['required']);
+        $this->assertSame(['start','end'], $schema['properties']['edit']['anyOf'][0]['required']);
+        $this->assertFalse($schema['properties']['edit']['anyOf'][0]['additionalProperties']);
+        $review = json_decode($requests[1][0]['input'], true);
+        $this->assertStringContainsString('5|    return b + 1', $review['code']);
+        $this->assertSame('    return a + 1', $review['draft']['snippet']);
+        $this->assertSame(['format'], $this->calls()[0]['repairs']);
+        Http::assertSentCount(2);
+    }
+
+    public function test_unsupported_sentence_can_be_removed_but_never_skips_review(): void
+    {
+        $kept = 'Условие проверяет свободную клетку перед шагом.';
+        $this->sequence(
+            ['kind'=>'explain','answer'=>"Начало пути в (84, 105). $kept"],
+            ['on_topic'=>true, 'allow'=>false, 'reason'=>'clarity'],
+            ['kind'=>'explain','answer'=>"\x60return x + 7\x60. $kept"],
+            ['on_topic'=>true, 'allow'=>true, 'reason'=>'ok']
+        );
+        $this->ask(['intent'=>'chat'])->assertOk()->assertJsonPath('answer', $kept);
+        $requests = Http::recorded();
+        foreach ([1, 3] as $i) {
+            $this->assertSame($kept, json_decode($requests[$i][0]['input'], true)['draft']['answer']);
+        }
+        $this->assertSame(['coordinates'], $this->calls()[0]['repairs']);
+        $this->assertSame(['quotation'], $this->calls()[2]['repairs']);
+        $this->assertSame('clarity', $this->calls()[1]['rejection']);
+        Http::assertSentCount(4);
+    }
+
+    public function test_fix_requires_one_bounded_edit_but_explanation_forbids_code(): void
+    {
+        $this->sequence(
+            ['kind'=>'snippet','snippet'=>'print(x)','answer'=>'Попробуй так.','edit'=>['start'=>2,'end'=>4]],
+            ['kind'=>'snippet','snippet'=>'print(x)','answer'=>'Теперь так.','edit'=>null],
+            ['kind'=>'snippet','snippet'=>'print(x)','answer'=>'Вот пример.','edit'=>['start'=>2,'end'=>2]]
+        );
+        $this->ask(['intent'=>'chat', 'turn'=>['source'=>'local_check','action'=>'fix']])
+            ->assertOk()->assertJsonPath('guided', true)->assertJsonPath('example', null);
+        $this->assertSame(['implementation','implementation'], array_column($this->calls(), 'rejection'));
+        $this->ask(['intent'=>'chat', 'turn'=>['source'=>'local_check','action'=>'explain']])
+            ->assertOk()->assertJsonPath('guided', true)->assertJsonPath('example', null);
+        $schema = Http::recorded()[2][0]['text']['format']['schema']['properties'];
+        $this->assertNotContains('snippet', $schema['kind']['enum']);
+        $this->assertSame('null', $schema['edit']['type']);
+        Http::assertSentCount(3);
+    }
+
+    public function test_cleaning_format_never_allows_unsafe_code_or_a_whole_solution(): void
+    {
+        $this->sequence(
+            ['kind'=>'snippet','answer'=>'Проверим.', 'snippet'=>"\x60\x60\x60python\nopen('log')\n\x60\x60\x60"],
+            ['kind'=>'snippet','answer'=>'Пример.', 'snippet'=>"\x60\x60\x60\ndef make_move(): return 1\n\x60\x60\x60"]
+        );
+        foreach ([0, 1] as $_) {
+            $this->ask(['intent'=>'chat'])->assertOk()->assertJsonPath('example', null);
+        }
+        Http::assertSentCount(2);
     }
 }

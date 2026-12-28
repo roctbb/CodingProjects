@@ -98,6 +98,13 @@ class ApiClient
             $this->fail('AI returned an invalid response or an upstream error', $context);
         }
         if (isset($result['status']) && $result['status'] !== 'completed') {
+            if ($result['status'] === 'incomplete'
+                && ($result['incomplete_details']['reason'] ?? null) === 'max_output_tokens'
+                && is_int($payload['max_output_tokens'] ?? null)
+                && ($usage['output_tokens'] ?? null) === $payload['max_output_tokens']) {
+                Log::warning('AI response reached its output limit', $context);
+                throw new OutputTokenLimit('AI response did not complete (' . $provider . ')');
+            }
             $this->fail('AI response did not complete', $context);
         }
         if (isset($result['output']) && (!is_array($result['output']) || !array_is_list($result['output']))) {

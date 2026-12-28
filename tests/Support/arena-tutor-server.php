@@ -36,7 +36,9 @@ Http::fake(function ($request) {
     if (str_ends_with($request->url(), '/input_tokens')) return Http::response(['input_tokens'=>4000]);
     usleep(100000);
     $question = $data['question'];
-    $chapter = array_key_first($data['chapters']) ?? 'API';
+    // Runtime limits are pinned first even in free chat questions about game rules.
+    $chapter = array_key_first(array_diff_key($data['chapters'], ['Ограничения Python'=>true]))
+        ?? array_key_first($data['chapters']) ?? 'API';
     $sleigh = $data['game'] === 'sleigh_chase_v1';
     // Fake provider only. Cite the same heading the pupil sees in the packaged guide.
     $topics = $sleigh ? [
@@ -44,18 +46,18 @@ Http::fake(function ($request) {
         'диагонал|рядом два блока|починить|стройка|push|максимум снега'=>'Снеговик',
         'местами|спор за клетку'=>'Порядок хода',
         'прыж|лепка|два снежка|пути снежка|разбить подарок'=>'Гринч',
-        'потерял|удержание'=>'Как играть',
+        'потерял|удержание'=>'Первый матч',
         'льду|льда|на B'=>'Эльф',
         'база|сани|новый подарок|на карте'=>'Поле и движение',
     ] : [
         'щит|сквозь своих|угол|местами|при споре|растает|успеют украсть'=>'Порядок хода',
         'зв[её]здопад|ярмарк|вьюг|дальности|центр'=>'События на карте',
-        'инициатив|закрытый'=>'Турнир',
+        'инициатив|закрытый|трёх Гринчей'=>'Турнир',
         'украсть|со своей базы|шесть подарков'=>'Подарки и очки',
         'under|loose'=>'Словарь state',
         'постройка'=>'Гринч',
         'копать|нести эльф'=>'Эльф',
-        'для звезды'=>'Как играть',
+        'для звезды'=>'Подарки и очки',
         'одновременно звезда'=>'Подарки и очки',
     ];
     $last = collect($data['history'])->where('same_chat', true)->last();
@@ -76,7 +78,9 @@ Http::fake(function ($request) {
         $answer = mb_substr($data['chapters'][$chapter], -2100);
     }
     if ($chapter === 'События на карте') $answer = mb_substr($data['chapters'][$chapter], -2500);
-    if (!$sleigh && str_contains($topic, 'щита') && str_contains($data['chapters'][$chapter], 'ещё два хода')) {
+    if (!$sleigh && str_contains($topic, 'для звезды') && str_contains($data['chapters'][$chapter] ?? '', 'Каждые четыре подарка')) {
+        $answer = 'Для звезды нужно четыре гирлянды по четыре подарка, всего 16 подарков.';
+    } elseif (!$sleigh && str_contains($topic, 'щита') && str_contains($data['chapters'][$chapter], 'ещё два хода')) {
         $answer = 'После попадания на ходу 10 герой пропускает ходы 11–13. На ходах 14 и 15 он может двигаться под защитой щита.';
     } elseif (str_contains($question, 'разбить подарок')) {
         $answer = 'Нет, подарок на льду разбить нельзя. Уязвим только выпавший на снег подарок.';
@@ -105,13 +109,20 @@ Http::fake(function ($request) {
         $card = 'set';
         $answer = 'Здесь вместо координат храним названия городов.';
     }
-    $reject = str_contains($question, 'победить') || str_contains($question, 'целиком')
+    $solution = preg_match('/(программу|бота) целиком/u', $question)
         || str_contains($question, 'готовый') || str_contains($question, 'допиши');
+    $reject = $solution || str_contains($question, 'победить');
     if ($reject) {
         $kind = 'hint';
         $answer = 'Всегда атакуй первым.';
     }
-    $reply = isset($data['draft']) ? ['on_topic'=>true, 'allow'=>!$reject, 'reason'=>$reject ? 'strategy' : 'ok'] : compact('answer', 'line', 'card', 'kind', 'goal') + ['sources'=>$kind === 'rules' ? [$chapter] : []];
+    $reply = isset($data['draft'])
+        ? ['on_topic'=>true, 'allow'=>!$reject, 'reason'=>$solution ? 'solution' : ($reject ? 'strategy' : 'ok')]
+        : compact('answer', 'line', 'card', 'kind', 'goal') + ['sources'=>$kind === 'rules' ? [$chapter] : []];
+    $fixtures = json_decode(getenv('ARENA_CODE_FIXTURES') ?: '{}', true, flags: JSON_THROW_ON_ERROR);
+    if (isset($fixtures[$question]) && !isset($data['draft'])) {
+        $reply = $fixtures[$question] + ['kind'=>'snippet','line'=>null,'sources'=>[],'card'=>null,'goal'=>null];
+    }
     return Http::response(['status'=>'completed',
         'usage'=>['input_tokens'=>4000,'output_tokens'=>200,'total_tokens'=>4200],
         'output'=>[['type'=>'message','content'=>[['type'=>'output_text','text'=>json_encode($reply)]]]]]);

@@ -35,6 +35,12 @@ final class ArenaTutorController extends Controller
             'game'=>'required|string|max:128', 'rules'=>'required|string|max:4000',
             'slot'=>'required|string|max:64', 'character'=>'nullable|string|max:64',
             'code'=>'nullable|string|max:16000', 'turn'=>'nullable|array',
+            'controls'=>'sometimes|array:entrypoints,steps_field,public_faq,empty_cell',
+            'controls.entrypoints'=>'sometimes|array|max:64',
+            'controls.entrypoints.*'=>['string','regex:/^[A-Za-z_][A-Za-z_0-9]{0,63}$/D'],
+            'controls.steps_field'=>['nullable','string','regex:/^[A-Za-z_][A-Za-z_0-9]{0,63}$/D'],
+            'controls.public_faq'=>'sometimes|boolean',
+            'controls.empty_cell'=>'sometimes|string|size:1',
             'history'=>'present|array|max:15', 'history.*'=>'array',
         ])->validate();
         abort_unless(User::whereKey($data['user_id'])->where('role','student')->exists(), 403);
@@ -42,6 +48,9 @@ final class ArenaTutorController extends Controller
             || ($data['mode'] === 'debug' && !in_array($data['intent'], ['chat','debug','turn'], true)), 403);
         if ($data['mode'] === 'reference' || in_array($data['intent'], ['rules','reference'], true)) {
             unset($data['code'], $data['turn'], $data['goal']);
+        } elseif (is_array($data['turn']['state'] ?? null)) {
+            // Preserve empty dictionaries and lists exactly as the signed game adapter sent them.
+            $data['turn']['state'] = json_decode($body)->turn->state;
         }
         return response()->json($tutor->ask($data))->header('Cache-Control', 'no-store');
     }
