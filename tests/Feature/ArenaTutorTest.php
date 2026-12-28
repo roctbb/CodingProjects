@@ -302,6 +302,27 @@ final class ArenaTutorTest extends DeadlineFeatureCase
         }
     }
 
+    public function test_sleigh_check_preserves_python_mappings_in_both_model_inputs(): void
+    {
+        $this->stub(['kind'=>'snippet', 'answer'=>'Это словарь. Так можно проверить наличие буквы.',
+            'snippet'=>'hidden = "E" in state["covered"]']);
+        foreach ([(object) [], ['left'=>[12,12]]] as $moves) {
+            $turn = ['source'=>'local_check', 'state'=>['covered'=>(object) [], 'moves'=>$moves,
+                'actions'=>['stay'], 'frozen'=>[]], 'logs'=>[]];
+            $this->ask(['intent'=>'chat', 'turn'=>$turn, 'question'=>'Как проверить наличие буквы?'])
+                ->assertOk()->assertJsonPath('kind','snippet');
+        }
+        Http::assertSentCount(4);
+        foreach (Http::recorded() as $i => [$request]) {
+            $turn = json_decode($request['input'])->turn;
+            $this->assertIsObject($turn->state->covered);
+            $this->assertIsObject($turn->state->moves);
+            $this->assertSame($i < 2 ? [] : ['left'=>[12,12]], (array) $turn->state->moves);
+            $this->assertSame([], $turn->state->frozen);
+            $this->assertSame([], $turn->logs);
+        }
+    }
+
     public function test_code_and_unapproved_examples_are_blocked_before_review(): void
     {
         $this->stub(['answer'=>'def make_move(x): return x', 'line'=>1, 'card'=>'custom']);

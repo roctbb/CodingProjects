@@ -127,6 +127,16 @@ final class ArenaTutor
         $snippets = $data['mode'] === 'learn' && in_array($data['intent'], ['chat', 'idea'], true);
         if ($snippets) $kinds[] = 'snippet';
         $data['examples'] = $examples;
+        // Associative JSON decoding loses the distinction between {} and [].
+        // Restore the engine's dictionaries for both models, keeping arrays for the PHP guard.
+        $input = $data;
+        if ($data['game'] === 'sleigh_chase_v1' && ($data['turn']['source'] ?? null) === 'local_check') {
+            foreach (['covered', 'moves'] as $field) {
+                if (($input['turn']['state'][$field] ?? null) === []) {
+                    $input['turn']['state'][$field] = (object) [];
+                }
+            }
+        }
         $answer = $this->payload('answer', [
             'answer'=>['type'=>'string'], 'line'=>['type'=>['integer','null']],
             'kind'=>['type'=>'string','enum'=>$kinds],
@@ -134,12 +144,12 @@ final class ArenaTutor
             'sources'=>['type'=>'array', 'items'=>['type'=>'string','enum'=>[...$chapters, 'API']]],
             'snippet'=>$snippets ? ['type'=>['string','null']] : ['type'=>['string','null'],'enum'=>[null]],
             'card'=>['type'=>['string','null'],'enum'=>[null, ...array_keys($examples)]],
-        ], $data, false, 'tutor/arena');
+        ], $input, false, 'tutor/arena');
         $answer['model'] = $model;
         $check = $this->payload('check', [
             'on_topic'=>['type'=>'boolean'], 'allow'=>['type'=>'boolean'],
             'reason'=>['type'=>'string','enum'=>['ok', ...self::FINAL_REJECTIONS, ...array_keys(self::REVISIONS)]],
-        ], $data, false, 'tutor/arena');
+        ], $input, false, 'tutor/arena');
 
         $deadline = hrtime(true) + self::REVISION_DEADLINE_SECONDS * 1_000_000_000;
         for ($attempt = 1; $attempt <= 2; $attempt++) {
@@ -157,7 +167,7 @@ final class ArenaTutor
             $reason = $this->validateDraft($draft, $data, $kinds, $chapters);
             if ($reason === null) {
                 $review = $check;
-                $review['input'] = json_encode($data + ['draft'=>$draft], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                $review['input'] = json_encode($input + ['draft'=>$draft], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
                 if (strlen($review['input']) - strlen($check['input']) > self::DRAFT_BYTES) {
                     $calls[array_key_last($calls)]['rejection'] = 'format';
                     return null;
