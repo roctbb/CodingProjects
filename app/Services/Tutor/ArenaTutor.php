@@ -65,7 +65,8 @@ final class ArenaTutor
         $connection = Connection::resolve($provider, $settings['providers'][$provider]);
         abort_if(empty($connection['key']), 503);
         $version = hash('sha256', hash_file('sha256', resource_path('tutor/arena/answer.txt'))
-            .hash_file('sha256', resource_path('tutor/arena/check.txt')));
+            .hash_file('sha256', resource_path('tutor/arena/check.txt'))
+            .hash_file('sha256', resource_path('tutor/arena/draft.txt')));
         $key = $this->faqKey($data, $model, $provider, $version);
         if ($key && ($hit = Cache::get($key))) {
             return $hit + ['cached'=>true, 'tokens'=>0, 'cost_usd'=>0, 'model'=>$model];
@@ -244,6 +245,18 @@ final class ArenaTutor
             'on_topic'=>['type'=>'boolean'], 'allow'=>['type'=>'boolean'],
             'reason'=>['type'=>'string','enum'=>['ok', ...self::FINAL_REJECTIONS, ...array_keys(self::REVISIONS)]],
         ], $input, false, 'tutor/arena');
+
+        // A previous message may predate draft comparison. Never infer that
+        // the program stayed the same simply because the marker is absent.
+        if (isset($data['code']) && in_array($data['turn']['source'] ?? '', ['draft', 'local_check'], true)
+            && collect($data['history'])->contains(fn ($row) => ($row['same_chat'] ?? false)
+                && ($row['slot'] ?? null) === $data['slot']
+                && ($row['character'] ?? null) === ($data['character'] ?? null))) {
+            $comparison = "\n".file_get_contents(resource_path('tutor/arena/draft.txt'));
+            $answer['instructions'] .= $comparison;
+            $check['instructions'] .= $comparison
+                ."\nЗа необоснованную самокоррекцию или выдуманные изменения файла верни diagnosis.";
+        }
 
         $deadline = hrtime(true) + self::REVISION_DEADLINE_SECONDS * 1_000_000_000;
         for ($attempt = 1; $attempt <= 2; $attempt++) {

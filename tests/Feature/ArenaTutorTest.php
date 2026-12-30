@@ -66,6 +66,70 @@ final class ArenaTutorTest extends DeadlineFeatureCase
         return json_decode(DB::table('student_tutor_usage')->value('usage'), true)['calls'];
     }
 
+    public function test_draft_comparison_reaches_both_models_and_the_existing_revision(): void
+    {
+        $this->sequence(
+            ['kind'=>'explain','answer'=>'Я ошибся, переменная уже была определена.'],
+            ['on_topic'=>true,'allow'=>false,'reason'=>'diagnosis'],
+            ['kind'=>'explain','answer'=>'Сейчас переменная определена до вызова.'],
+            ['on_topic'=>true,'allow'=>true,'reason'=>'ok']
+        );
+        $history = [['same_chat'=>true, 'slot'=>'p2', 'character'=>'elf', 'draft_relation'=>'changed',
+            'prior_inspection'=>['line'=>1, 'reason'=>'undefined'],
+            'question'=>'Почему ошибка?', 'answer'=>'Переменная не определена.']];
+        $this->ask(['intent'=>'chat', 'question'=>'а сейчас?', 'turn'=>['source'=>'draft'], 'history'=>$history])
+            ->assertOk()->assertJsonPath('answer', 'Сейчас переменная определена до вызова.')
+            ->assertJsonMissingPath('draft_relation');
+        Http::assertSentCount(4);
+        foreach (Http::recorded() as [$request]) {
+            $input = json_decode($request['input'], true);
+            $this->assertSame($history, $input['history']);
+            foreach (['draft_relation', 'same_tree', 'changed', 'prior_inspection', 'unchanged_through'] as $term) {
+                $this->assertStringContainsString($term, $request['instructions']);
+            }
+            if (isset($input['draft'])) {
+                $this->assertStringContainsString('diagnosis', $request['instructions']);
+            }
+        }
+        $this->assertSame('diagnosis', $this->calls()[1]['rejection']);
+    }
+
+    public function test_old_turn_without_comparison_is_not_treated_as_unchanged(): void
+    {
+        $this->sequence(['kind'=>'hint','answer'=>'Проверь значение переменной.'],
+            ['on_topic'=>true,'allow'=>true,'reason'=>'ok']);
+        $previous = ['same_chat'=>true, 'slot'=>'p2', 'character'=>'elf',
+            'question'=>'Какая ошибка?', 'answer'=>'Проверь отступ.'];
+        $this->ask(['intent'=>'chat', 'turn'=>['source'=>'local_check'], 'history'=>[$previous]])->assertOk();
+        Http::assertSentCount(2);
+        foreach (Http::recorded() as [$request]) {
+            $this->assertStringContainsString('draft_relation', $request['instructions']);
+            $this->assertSame([$previous], json_decode($request['input'], true)['history']);
+        }
+    }
+
+    public function test_no_comparison_prompt_without_both_current_and_relevant_prior_context(): void
+    {
+        $row = ['same_chat'=>true, 'slot'=>'p2', 'character'=>'elf', 'question'=>'Как?', 'answer'=>'Проверь.'];
+        $base = ['intent'=>'chat', 'turn'=>['source'=>'draft'], 'history'=>[$row]];
+        $cases = [
+            ['history'=>[]], ['code'=>null], ['turn'=>['source'=>'snapshot']],
+            ['history'=>[['same_chat'=>false] + $row]], ['history'=>[['slot'=>'p1'] + $row]],
+            ['history'=>[['character'=>'deer'] + $row]],
+        ];
+        $steps = [];
+        foreach ($cases as $_) {
+            $steps[] = ['kind'=>'hint','answer'=>'Проверь значение переменной.'];
+            $steps[] = ['on_topic'=>true,'allow'=>true,'reason'=>'ok'];
+        }
+        $this->sequence(...$steps);
+        foreach ($cases as $case) $this->ask($case + $base)->assertOk();
+        Http::assertSentCount(2 * count($cases));
+        foreach (Http::recorded() as [$request]) {
+            $this->assertStringNotContainsString('draft_relation', $request['instructions']);
+        }
+    }
+
     public function test_short_exact_student_quotes_reach_the_checker_intact(): void
     {
         $text = "В строке 2 `return 'down'` завершает функцию.";
